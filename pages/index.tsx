@@ -2019,6 +2019,25 @@ const getSortValue = (s: any, field: string): any => {
       return z && Number.isFinite(Number(z.price)) ? Number(z.price) : null;
     }
     case 'accumulation': return Number.isFinite(Number(s.accumulation?.confidence)) ? Number(s.accumulation.confidence) : null;
+    // Sort pump/dump zones by their actual zone tier, independently of 24H change.
+    // Positive ranks are pump zones (strongest first); negative ranks are dump zones.
+    case 'pumpZone': {
+      const zone = getSignalValue(s);
+      const ranks: Record<string, number> = {
+        'MAX ZONE PUMP': 6,
+        'UPPER-MIDDLE ZONE PUMP': 5,
+        'BALANCE ZONE PUMP': 4,
+        'LOWER-MIDDLE ZONE PUMP': 3,
+        'LOWEST ZONE PUMP': 2,
+        'NO STRONG SIGNAL': 0,
+        'LOWEST ZONE DUMP': -2,
+        'LOWER-MIDDLE ZONE DUMP': -3,
+        'BALANCE ZONE DUMP': -4,
+        'UPPER-MIDDLE ZONE DUMP': -5,
+        'MAX ZONE DUMP': -6,
+      };
+      return Object.prototype.hasOwnProperty.call(ranks, zone) ? ranks[zone] : null;
+    }
     case 'session15m':
     case 'session2h':
     case 'session4h':
@@ -5262,27 +5281,27 @@ latestRSI,
     Showing {filteredAndSortedSignals.length === 0 ? 0 : tablePage * TABLE_PAGE_SIZE + 1}–{Math.min((tablePage + 1) * TABLE_PAGE_SIZE, filteredAndSortedSignals.length)} of {filteredAndSortedSignals.length} analyzed symbols
   </span>
   <div className="flex flex-wrap items-center gap-2">
-    <span className="text-gray-400">24H:</span>
-    <button
-      type="button"
-      onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); setTablePage(0); }}
-      aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'desc'}
-      className={`px-2 py-1 rounded border font-semibold ${
-        sortField === 'priceChangePercent' && sortOrder === 'desc'
-          ? 'bg-yellow-700 text-white border-yellow-500'
-          : 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
-      }`}
-    >DESC ↓</button>
-    <button
-      type="button"
-      onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); setTablePage(0); }}
-      aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'asc'}
-      className={`px-2 py-1 rounded border font-semibold ${
-        sortField === 'priceChangePercent' && sortOrder === 'asc'
-          ? 'bg-yellow-700 text-white border-yellow-500'
-          : 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
-      }`}
-    >ASC ↑</button>
+    <span className="text-gray-400">SORT:</span>
+    {([
+      { field: 'pumpZone', label: 'PUMP ZONE' },
+      { field: 'accumulation', label: 'ACCUMULATION' },
+      { field: 'priceChangePercent', label: '24H CHANGE' },
+    ] as const).map(({ field, label }) => (
+      <span key={field} className="inline-flex items-center gap-1 rounded border border-gray-700 px-1.5 py-1">
+        <span className="text-gray-300">{label}</span>
+        <button type="button"
+          onClick={() => { setSortField(field); setSortOrder('desc'); setTablePage(0); }}
+          aria-label={`${label} descending`} aria-pressed={sortField === field && sortOrder === 'desc'}
+          className={`px-1.5 py-0.5 rounded border ${sortField === field && sortOrder === 'desc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'}`}>DESC ↓</button>
+        <button type="button"
+          onClick={() => { setSortField(field); setSortOrder('asc'); setTablePage(0); }}
+          aria-label={`${label} ascending`} aria-pressed={sortField === field && sortOrder === 'asc'}
+          className={`px-1.5 py-0.5 rounded border ${sortField === field && sortOrder === 'asc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'}`}>ASC ↑</button>
+      </span>
+    ))}
+    <span className="text-gray-400">PAGE:</span>
+    {/* Legacy 24H-only controls removed: each metric now has its own explicit pair above. */}
+    <span className="hidden">24H:</span>
     <button type="button" onClick={() => setTablePage(0)} disabled={tablePage === 0}
       className="px-2 py-1 rounded border border-gray-600 disabled:opacity-30 hover:bg-gray-700">First</button>
     <button type="button" onClick={() => setTablePage(page => Math.max(0, page - 1))} disabled={tablePage === 0}
@@ -5307,6 +5326,7 @@ latestRSI,
         <SortableTh field="majorResistance">4H Major Resistance</SortableTh>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
+        <SortableTh field="pumpZone">Pump / Dump Zone</SortableTh>
         <SortableTh field="accumulation">Accumulation (15m / 1h / 4h)</SortableTh>
         <SortableTh field="session15m">15m — PH Session</SortableTh>
         <SortableTh field="tradeSetup">15m Trade Setup</SortableTh>
@@ -5522,6 +5542,14 @@ latestRSI,
             </td>
             <td className="px-2 py-2 text-center whitespace-nowrap">
               <PriceChangePercent percent={s.priceChangePercent} />
+            </td>
+            <td className="px-2 py-2 text-center align-middle min-w-[145px]">
+              {(() => {
+                const zone = getSignalValue(s);
+                const isPump = zone.includes('PUMP');
+                const isDump = zone.includes('DUMP');
+                return <strong className={isPump ? 'text-green-400' : isDump ? 'text-red-400' : 'text-gray-400'}>{zone}</strong>;
+              })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[175px]">
               {(() => {
