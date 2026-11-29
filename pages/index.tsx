@@ -1658,6 +1658,32 @@ function TablePagination({ page, setPage, totalRows, pageSize = 40 }: {
   );
 }
 
+function getFoundationMarketCondition(signal: any): string {
+  if (!signal || !signal.mainTrend || !Number.isFinite(Number(signal.currentPrice))) return 'DATA UNAVAILABLE';
+  if (signal.bullishBreakout === true) return 'BULLISH BREAKOUT';
+  if (signal.bearishBreakout === true) return 'BEARISH BREAKDOWN';
+  const trend = signal.mainTrend?.trend;
+  const price = Number(signal.currentPrice);
+  const ema70 = Number(signal.ema70);
+  const ema200 = Number(signal.ema200);
+  if (trend === 'bullish') {
+    return Number.isFinite(ema70) && price < ema70 ? 'BEARISH PULLBACK' : 'BULLISH TREND';
+  }
+  if (trend === 'bearish') {
+    return Number.isFinite(ema70) && price > ema70 ? 'BULLISH RECOVERY' : 'BEARISH TREND';
+  }
+  if (Number.isFinite(ema70) && Number.isFinite(ema200) && Math.abs((ema70 - ema200) / ema200) < 0.002) return 'SIDEWAYS / EMA COMPRESSION';
+  return 'MIXED / UNCONFIRMED';
+}
+
+function getFoundationBreakoutStatus(signal: any): string {
+  if (!signal) return 'DATA UNAVAILABLE';
+  if (signal.bullishBreakout === true) return 'BULLISH BREAKOUT';
+  if (signal.bearishBreakout === true) return 'BEARISH BREAKDOWN';
+  if (signal.bullishBreakout === false && signal.bearishBreakout === false) return 'NO BREAKOUT';
+  return 'UNCONFIRMED';
+}
+
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
   const analyzedSymbolSet = useMemo(() => new Set(signals.map((s: any) => s.symbol)), [signals]);
@@ -1736,6 +1762,7 @@ const toggleFavorite = (symbol: string) => {
 
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
+const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
 const [possibleReversalSortOrder, setPossibleReversalSortOrder] = useState<'asc' | 'desc'>('desc');
 const [possibleReversalExpanded, setPossibleReversalExpanded] = useState(true);
@@ -1928,6 +1955,16 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (fundingRateFilter === 'neutral' && rate !== 0) return false;
   }
 
+  if (foundationConditionFilter !== 'all') {
+    const condition = getFoundationMarketCondition(s);
+    const breakoutStatus = getFoundationBreakoutStatus(s);
+    if (foundationConditionFilter === 'bullish' && !['BULLISH TREND', 'BULLISH BREAKOUT', 'BULLISH RECOVERY'].includes(condition)) return false;
+    if (foundationConditionFilter === 'bearish' && !['BEARISH TREND', 'BEARISH BREAKDOWN', 'BEARISH PULLBACK'].includes(condition)) return false;
+    if (foundationConditionFilter === 'recovery' && condition !== 'BULLISH RECOVERY') return false;
+    if (foundationConditionFilter === 'pullback' && condition !== 'BEARISH PULLBACK') return false;
+    if (foundationConditionFilter === 'no-breakout' && breakoutStatus !== 'NO BREAKOUT') return false;
+  }
+
   // Selected Trend Filters are combined with AND logic.
   if (trendFilters.length > 0 && !trendFilters.every((key) => trendFilterMatches(s, key, timeframe))) {
     return false;
@@ -1965,7 +2002,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   return true;
 }), [
   signals, searchTerm, favorites, coinListView,
-  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, trendFilters, signalFilter, priceChange24hFilter, tradeSetupFilter,
+  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, trendFilters, signalFilter, priceChange24hFilter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
   ema70200CrossFilter
@@ -2258,6 +2295,19 @@ const bearishCollapseCount = filteredSignals.filter(
 const ema14InsideResultsCount = filteredSignals.filter(
   (s) => s.ema14InsideResults?.some(r => r.inside)
 ).length;
+
+// Foundation dashboard counts are based on all successfully analyzed signals,
+// not the currently filtered/paginated table.
+const foundationCounts = signals.reduce((counts: any, signal: any) => {
+  const condition = getFoundationMarketCondition(signal);
+  const breakout = getFoundationBreakoutStatus(signal);
+  if (condition.includes('BULLISH')) counts.bullish++;
+  if (condition.includes('BEARISH')) counts.bearish++;
+  if (condition === 'BULLISH RECOVERY') counts.recovery++;
+  if (condition === 'BEARISH PULLBACK') counts.pullback++;
+  if (breakout === 'NO BREAKOUT') counts.noBreakout++;
+  return counts;
+}, { bullish: 0, bearish: 0, recovery: 0, pullback: 0, noBreakout: 0 });
 
 // 🔹 Price Change Statistics
 // 24H summary is intentionally independent of active table filters, matching
@@ -2688,6 +2738,17 @@ candles.forEach((c, i) => {
     const currentPrice = parseFloat(ticker24h.lastPrice);
     const price24hAgo = parseFloat(ticker24h.openPrice);
     const priceChangePercent = parseFloat(ticker24h.priceChangePercent);
+
+// PH calendar-day performance, calculated from the first loaded candle at or
+// after Manila midnight. Do not substitute rolling 24H data when unavailable.
+const nowForDaily = Date.now();
+const PH_OFFSET_MS = 8 * 60 * 60 * 1000;
+const phDayStart = Math.floor((nowForDaily + PH_OFFSET_MS) / 86400000) * 86400000 - PH_OFFSET_MS;
+const phDayCandles = interval === '15m' ? candles.filter(c => c.timestamp >= phDayStart && c.timestamp <= nowForDaily && Number.isFinite(c.open) && c.open > 0) : [];
+const phDayOpen = phDayCandles.length ? phDayCandles[0].open : null;
+const todayChangePercent = phDayOpen !== null && Number.isFinite(currentPrice)
+  ? ((currentPrice - phDayOpen) / phDayOpen) * 100
+  : null;
 	  const isUp = priceChangePercent > 0;    	      
 
 const lastOpen = candles.at(-1)?.open!;
@@ -4274,6 +4335,13 @@ latestRSI,
 		   currentPrice,
       price24hAgo,
       priceChangePercent,
+      todayChangePercent,
+      phDayOpen,
+      ema14: Number.isFinite(lastEMA14) ? lastEMA14 : null,
+      ema50: Number.isFinite(lastEMA50) ? lastEMA50 : null,
+      ema70: Number.isFinite(lastEMA70) ? lastEMA70 : null,
+      ema100: Number.isFinite(ema100.at(-1)!) ? ema100.at(-1)! : null,
+      ema200: Number.isFinite(lastEMA200) ? lastEMA200 : null,
       isUp,
 		greenPriceChangeCount: summaryCounts.greenPriceChangeCount, 
 		redPriceChangeCount: summaryCounts.redPriceChangeCount,
@@ -4626,6 +4694,28 @@ latestRSI,
   </div>
 </div>
 
+    {/* Foundation market-condition filters */}
+    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900">
+      <p className="text-gray-200 mb-2 font-semibold">Foundation — Market Condition Filters ({timeframe.toUpperCase()} trend)</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All conditions'],
+          ['bullish', `Bullish (${foundationCounts.bullish})`],
+          ['bearish', `Bearish (${foundationCounts.bearish})`],
+          ['recovery', `Bullish recovery (${foundationCounts.recovery})`],
+          ['pullback', `Bearish pullback (${foundationCounts.pullback})`],
+          ['no-breakout', `No breakout (${foundationCounts.noBreakout})`],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" onClick={() => setFoundationConditionFilter(value)}
+            aria-pressed={foundationConditionFilter === value}
+            className={`px-3 py-1.5 rounded border text-xs font-semibold ${foundationConditionFilter === value ? 'bg-yellow-500 text-gray-950 border-yellow-300' : 'bg-gray-800 text-gray-200 border-gray-600 hover:bg-gray-700'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="text-[10px] text-gray-500 mt-2">Trend is based on the selected scanner timeframe. Recovery and pullback are countertrend classifications, not confirmed reversals.</p>
+    </div>
+
     {/* 🟢🔴 24H Price Change Color Filter */}
     <div>
       <p className="text-gray-400 mb-2 font-semibold">24H Price Change — Green / Red:</p>
@@ -4846,6 +4936,7 @@ latestRSI,
           setSignalFilter(null);
           setRsi14Filter('all');
           setPriceChange24hFilter('all');
+          setFoundationConditionFilter('all');
           setTouchedEMA200Filter('all');
           setTouchedEMA100Filter('all');
           setTouchedEMA200PreviousFilter('all');
@@ -4890,6 +4981,21 @@ latestRSI,
     </div>
 </div>
 		
+    {/* Foundation market overview dashboard */}
+    <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="text-white text-sm font-semibold">Foundation Market Overview — {timeframe.toUpperCase()}</div>
+        <span className="text-[10px] text-gray-500">All analyzed coins · independent of table filters</span>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className="rounded bg-gray-800 p-2"><div className="text-[10px] text-gray-400">Bullish conditions</div><div className="text-lg font-bold text-green-400">{foundationCounts.bullish}</div></div>
+        <div className="rounded bg-gray-800 p-2"><div className="text-[10px] text-gray-400">Bearish conditions</div><div className="text-lg font-bold text-red-400">{foundationCounts.bearish}</div></div>
+        <div className="rounded bg-gray-800 p-2"><div className="text-[10px] text-gray-400">Bullish recovery</div><div className="text-lg font-bold text-emerald-300">{foundationCounts.recovery}</div></div>
+        <div className="rounded bg-gray-800 p-2"><div className="text-[10px] text-gray-400">Bearish pullback</div><div className="text-lg font-bold text-orange-300">{foundationCounts.pullback}</div></div>
+        <div className="rounded bg-gray-800 p-2"><div className="text-[10px] text-gray-400">No breakout</div><div className="text-lg font-bold text-gray-200">{foundationCounts.noBreakout}</div></div>
+      </div>
+    </div>
+
     {/* 🔹 24h Price Change Summary */}
     <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
       <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
@@ -5005,7 +5111,7 @@ latestRSI,
 </div>
 
 <div className="overflow-auto max-h-[80vh] border border-gray-700 rounded">
-  <table className="w-full text-[11px] border-collapse min-w-[1420px]">
+  <table className="w-full text-[11px] border-collapse min-w-[1660px]">
     <thead className="bg-gray-800 text-yellow-300 sticky top-0 z-20">
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
@@ -5014,6 +5120,9 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Today PH (%)</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Market Condition</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Breakout Status</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Accumulation (15m / 1h / 4h)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m — PH Session</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Trade Setup</th>
@@ -5229,6 +5338,16 @@ latestRSI,
             </td>
             <td className="px-2 py-2 text-center whitespace-nowrap">
               <PriceChangePercent percent={s.priceChangePercent} />
+            </td>
+            <td className={`px-2 py-2 text-center font-semibold whitespace-nowrap ${s.todayChangePercent == null ? 'text-gray-500' : s.todayChangePercent > 0 ? 'text-green-400' : s.todayChangePercent < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+              {s.todayChangePercent == null ? 'N/A' : `${s.todayChangePercent > 0 ? '+' : ''}${Number(s.todayChangePercent).toFixed(2)}%`}
+              <div className="text-[9px] text-gray-500 font-normal">PH midnight · 15m only</div>
+            </td>
+            <td className="px-2 py-2 text-center whitespace-nowrap">
+              {(() => { const condition = getFoundationMarketCondition(s); const color = condition.includes('BULLISH') ? 'text-green-400' : condition.includes('BEARISH') ? 'text-red-400' : 'text-gray-300'; return <span className={`font-semibold ${color}`}>{condition}</span>; })()}
+            </td>
+            <td className="px-2 py-2 text-center whitespace-nowrap">
+              {(() => { const status = getFoundationBreakoutStatus(s); const color = status === 'BULLISH BREAKOUT' ? 'text-green-400' : status === 'BEARISH BREAKDOWN' ? 'text-red-400' : 'text-gray-400'; return <span className={`font-semibold ${color}`}>{status}</span>; })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[175px]">
               {(() => {
