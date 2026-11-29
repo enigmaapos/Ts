@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useDeferredValue } from "react";
+import { useEffect, useState, useMemo, useDeferredValue, useRef } from "react";
 
 function calculateEMA(data: number[], period: number) {
   const k = 2 / (period + 1);
@@ -1771,11 +1771,20 @@ const [tradeSetupFilter, setTradeSetupFilter] = useState<'all' | 'buy' | 'sell'>
 const [confirmedReversalTableFilter, setConfirmedReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
 const [confirmedReversalSortOrder, setConfirmedReversalSortOrder] = useState<'asc' | 'desc'>('desc');
 const [confirmedReversalExpanded, setConfirmedReversalExpanded] = useState(true);
-const [srRejectionExpanded, setSrRejectionExpanded] = useState(true);
+const [srRejectionExpanded, setSrRejectionExpanded] = useState(false);
 const [srRejectionFilter, setSrRejectionFilter] = useState<'all' | 'confirmed' | 'breakout' | 'testing' | 'waiting'>('all');
-const [zoneTradeExpanded, setZoneTradeExpanded] = useState(true);
-const [dailyReversalExpanded, setDailyReversalExpanded] = useState(true);
+const [zoneTradeExpanded, setZoneTradeExpanded] = useState(false);
+const [dailyReversalExpanded, setDailyReversalExpanded] = useState(false);
 const [dailyReversalFilter, setDailyReversalFilter] = useState<'all' | 'bullish' | 'bearish'>('all');
+// Heavy specialist analyses are opt-in. Refs let the long-running scanner loop
+// read the latest UI choices without restarting its Binance request cycle.
+const srRejectionEnabledRef = useRef(srRejectionExpanded);
+const zoneTradeEnabledRef = useRef(zoneTradeExpanded);
+const dailyReversalEnabledRef = useRef(dailyReversalExpanded);
+srRejectionEnabledRef.current = srRejectionExpanded;
+zoneTradeEnabledRef.current = zoneTradeExpanded;
+dailyReversalEnabledRef.current = dailyReversalExpanded;
+
 const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 'negative' | 'neutral'>('all');
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
@@ -3199,10 +3208,15 @@ if (fifteenMinuteLoaded && !fifteenMinuteLoaded.error && fifteenMinuteLoaded.tfC
   const fifteenCandles = fifteenMinuteLoaded.tfCandles;
   const fifteenRsi14 = calculateRSI(fifteenCandles.map(c => c.close), 14);
   fifteenMinuteRsi14 = fifteenRsi14;
-  strict15MRejection = detectStrict15MRejection({
-    candles: fifteenCandles, rsi14: fifteenRsi14,
-    levels: fourHourSupportResistance, currentPrice
-  });
+  // Table 4 / Table 5 strict rejection analysis is performed only when either
+  // specialist table is requested. The shared 15M trendline/reversal remains
+  // active because the main scanner also displays those signals.
+  if (srRejectionEnabledRef.current || zoneTradeEnabledRef.current) {
+    strict15MRejection = detectStrict15MRejection({
+      candles: fifteenCandles, rsi14: fifteenRsi14,
+      levels: fourHourSupportResistance, currentPrice
+    });
+  }
   fifteenMinuteTrendline = detect15MZoneTrendline({
     candles: fifteenCandles, rsi14: fifteenRsi14, levels: fourHourSupportResistance
   });
@@ -3210,7 +3224,9 @@ if (fifteenMinuteLoaded && !fifteenMinuteLoaded.error && fifteenMinuteLoaded.tfC
     candles: fifteenCandles, rsi14: fifteenRsi14, levels: fourHourSupportResistance, trendline: fifteenMinuteTrendline
   });
 }
-const zoneTradePlan = buildZoneTradePlan(strict15MRejection, fourHourSupportResistance, currentPrice, fifteenMinuteLoaded?.tfCandles ?? [], { ...fifteenMinuteReversal, rsiSeries: fifteenMinuteRsi14 }, fifteenMinuteTrendline);
+const zoneTradePlan = zoneTradeEnabledRef.current
+  ? buildZoneTradePlan(strict15MRejection, fourHourSupportResistance, currentPrice, fifteenMinuteLoaded?.tfCandles ?? [], { ...fifteenMinuteReversal, rsiSeries: fifteenMinuteRsi14 }, fifteenMinuteTrendline)
+  : { available: false, status: 'NOT ANALYZED', reason: 'Open Table 5 and select Analyze to calculate this plan' };
 
 const availableAlignmentCount = alignmentTimeframes.filter(tf => multiTimeframeAlignment[tf]?.aligned !== null).length;
 const alignedTimeframeCount = alignmentTimeframes.filter(tf => multiTimeframeAlignment[tf]?.aligned === true).length;
@@ -3218,7 +3234,11 @@ const overallMultiTimeframeAlignment = availableAlignmentCount
   ? `${alignedTimeframeCount}/${alignmentTimeframes.length} ALIGNED (${availableAlignmentCount}/${alignmentTimeframes.length} DATA)` : 'N/A';
 
 const dailyLoaded = loadedTimeframes.find(x => x.tf === '1d');
-const dailyReversal = dailyLoaded && !dailyLoaded.error ? detectClosedDailyReversal(dailyLoaded.tfCandles) : { available:false, pattern:'1D DATA UNAVAILABLE', direction:'NONE', score:null, status:'NO DATA', candleTime:null, close:null, rsi14:null, ema14:null, ema50:null, ema200:null, volumeRatio:null, wickRatio:null, reason:dailyLoaded?.error ?? 'Daily candles unavailable' };
+const dailyReversal = dailyReversalEnabledRef.current
+  ? (dailyLoaded && !dailyLoaded.error
+      ? detectClosedDailyReversal(dailyLoaded.tfCandles)
+      : { available:false, pattern:'1D DATA UNAVAILABLE', direction:'NONE', score:null, status:'NO DATA', candleTime:null, close:null, rsi14:null, ema14:null, ema50:null, ema200:null, volumeRatio:null, wickRatio:null, reason:dailyLoaded?.error ?? 'Daily candles unavailable' })
+  : { available:false, pattern:'NOT ANALYZED', direction:'NONE', score:null, status:'NOT ANALYZED', candleTime:null, close:null, rsi14:null, ema14:null, ema50:null, ema200:null, volumeRatio:null, wickRatio:null, reason:'Open Table 6 and select Analyze to calculate daily reversal patterns' };
 
 // === 1D TWO PREVIOUS RED CLOSES ===
 // Only the two most recent COMPLETED Binance 1D candles are evaluated.
@@ -5734,7 +5754,7 @@ latestRSI,
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setSrRejectionExpanded(v => !v)} aria-expanded={srRejectionExpanded}
             className="px-3 py-1.5 rounded border border-purple-700 bg-gray-800 text-purple-300 hover:bg-gray-700">
-            {srRejectionExpanded ? 'Hide Table ▲' : 'Show Table ▼'}
+            {srRejectionExpanded ? 'Hide Table ▲' : 'Analyze / Show Table ▼'}
           </button>
           <select value={srRejectionFilter} onChange={e => setSrRejectionFilter(e.target.value as typeof srRejectionFilter)}
             className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white">
@@ -5744,6 +5764,7 @@ latestRSI,
         </div>
       </div>
       {srRejectionExpanded && <>
+        <p className="text-[11px] text-purple-300 mb-2">On-demand analysis is enabled. Newly scanned symbols will populate this table during the next scanner cycle; previously scanned symbols may need one refresh cycle.</p>
         <p className="text-xs text-gray-500 mb-2">How to read this table: TESTING means price is touching a 4H zone; REJECTION FORMING is an unclosed 15M candle and is only a watch; REJECTED means a completed 15M candle met every rejection rule; BREAKOUT / BREAKDOWN CONFIRMED means a completed 15M candle closed beyond the 4H zone. These are market conditions, not automatic entries. Rejection requires a wick at least 1.5× the candle body and 40% of its range, plus RSI14 confirmation (BUY above 50 and rising; SELL below 50 and falling). Volume contributes to strength but is not mandatory.</p>
         <div className="overflow-auto max-h-[55vh]">
           <table className="w-full min-w-[1580px] text-xs border-collapse">
@@ -5841,11 +5862,12 @@ latestRSI,
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setZoneTradeExpanded(v => !v)} aria-expanded={zoneTradeExpanded}
             className="px-3 py-1.5 rounded border border-emerald-700 bg-gray-800 text-emerald-300 hover:bg-gray-700">
-            {zoneTradeExpanded ? 'Hide Table ▲' : 'Show Table ▼'}
+            {zoneTradeExpanded ? 'Hide Table ▲' : 'Analyze / Show Table ▼'}
           </button>
         </div>
       </div>
       {zoneTradeExpanded && <>
+        <p className="text-[11px] text-emerald-300 mb-2">On-demand trade-plan analysis is enabled. Results populate progressively during the next scanner cycle using the candle data already fetched by the main scanner.</p>
         <p className="text-xs text-gray-500 mb-2">Signal guide: <strong>Resistance breakout</strong> = BUY continuation watch. <strong>Support breakdown</strong> = SELL continuation watch. <strong>Potential fake breakout/breakdown</strong> means live price has returned inside the crossed 4H zone; a completed 15M reclaim candle is still required. <strong>Confirmed resistance fakeout</strong> = SELL. <strong>Confirmed support breakdown failure</strong> = BUY. A wick alone does not confirm a breakout. Entry requires live price to cross the trigger. Pending setups expire after four 15M candles. TP1 must offer at least 1:1.5 R:R. Levels are analytical references, not guaranteed fills or returns.</p>
         <div className="overflow-auto max-h-[55vh]">
           <table className="w-full min-w-[1740px] text-xs border-collapse">
@@ -5943,10 +5965,11 @@ latestRSI,
           <select value={dailyReversalFilter} onChange={e => setDailyReversalFilter(e.target.value as any)} className="px-2 py-1.5 rounded border border-gray-700 bg-gray-800 text-xs text-gray-200">
             <option value="all">All directions</option><option value="bullish">Bullish only</option><option value="bearish">Bearish only</option>
           </select>
-          <button type="button" onClick={() => setDailyReversalExpanded(v => !v)} aria-expanded={dailyReversalExpanded} className="px-3 py-1.5 rounded border border-cyan-700 bg-gray-800 text-cyan-300 hover:bg-gray-700">{dailyReversalExpanded ? 'Hide Table ▲' : 'Show Table ▼'}</button>
+          <button type="button" onClick={() => setDailyReversalExpanded(v => !v)} aria-expanded={dailyReversalExpanded} className="px-3 py-1.5 rounded border border-cyan-700 bg-gray-800 text-cyan-300 hover:bg-gray-700">{dailyReversalExpanded ? 'Hide Table ▲' : 'Analyze / Show Table ▼'}</button>
         </div>
       </div>
       {dailyReversalExpanded && <>
+        <p className="text-[11px] text-cyan-300 mb-2">On-demand daily analysis is enabled. Results populate progressively during the next scanner cycle using the daily candles already fetched by the main scanner.</p>
         <div className="flex flex-wrap gap-3 text-xs mb-2">
           <span className="text-green-300">Bullish: {dailyReversalRows.filter((s:any)=>s.dailyReversal.direction==='BULLISH').length}</span>
           <span className="text-red-300">Bearish: {dailyReversalRows.filter((s:any)=>s.dailyReversal.direction==='BEARISH').length}</span>
