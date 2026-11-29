@@ -1762,6 +1762,7 @@ const toggleFavorite = (symbol: string) => {
 
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
+const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
 const [possibleReversalSortOrder, setPossibleReversalSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -1947,6 +1948,14 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (priceChange24hFilter === 'red' && change >= 0) return false;
   }
 
+  // Today PH color filter is independent from the rolling 24h price-change filter.
+  if (todayPhChangeFilter !== 'all') {
+    const todayChange = s.todayChangePercent;
+    if (todayChange === null || todayChange === undefined || !Number.isFinite(Number(todayChange))) return false;
+    if (todayPhChangeFilter === 'green' && Number(todayChange) <= 0) return false;
+    if (todayPhChangeFilter === 'red' && Number(todayChange) >= 0) return false;
+  }
+
   if (fundingRateFilter !== 'all') {
     const rate = fundingRates[s.symbol];
     if (!Number.isFinite(rate)) return false;
@@ -2002,7 +2011,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   return true;
 }), [
   signals, searchTerm, favorites, coinListView,
-  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, trendFilters, signalFilter, priceChange24hFilter, foundationConditionFilter, tradeSetupFilter,
+  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
   ema70200CrossFilter
@@ -2172,7 +2181,7 @@ useEffect(() => {
   setZoneTradePage(0);
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, timeframe,
-    priceChange24hFilter, fundingRateFilter, mtfAlignmentFilter,
+    priceChange24hFilter, todayPhChangeFilter, fundingRateFilter, mtfAlignmentFilter,
     mtfTrendDirectionFilter, rsi14Filter, touchedEMA200Filter,
     touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, sortField, sortOrder]);
@@ -4737,6 +4746,30 @@ latestRSI,
         </button>
       </div>
       <p className="text-xs text-gray-500 mt-1">Select Green or Red; tap the active filter again to show both. Summary counts always include all analyzed symbols, regardless of active filters.</p>
+    </div>
+
+    {/* 🇵🇭 Today PH Price Change — independent Green / Red Filter */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">Today PH (%) — Green / Red:</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setTodayPhChangeFilter((current) => current === 'green' ? 'all' : 'green')}
+          aria-pressed={todayPhChangeFilter === 'green'}
+          className={`px-3 py-1.5 rounded border font-semibold transition-colors ${todayPhChangeFilter === 'green' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'}`}
+        >
+          🟢 Green ({signals.filter((item) => item.todayChangePercent !== null && item.todayChangePercent !== undefined && Number.isFinite(Number(item.todayChangePercent)) && Number(item.todayChangePercent) > 0).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTodayPhChangeFilter((current) => current === 'red' ? 'all' : 'red')}
+          aria-pressed={todayPhChangeFilter === 'red'}
+          className={`px-3 py-1.5 rounded border font-semibold transition-colors ${todayPhChangeFilter === 'red' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}
+        >
+          🔴 Red ({signals.filter((item) => item.todayChangePercent !== null && item.todayChangePercent !== undefined && Number.isFinite(Number(item.todayChangePercent)) && Number(item.todayChangePercent) < 0).length})
+        </button>
+      </div>
+      <p className="text-xs text-gray-500 mt-1">Filters coins using Today PH (%) from PH midnight. This is separate from the 24H Price Change filter. Tap the active color again to show all.</p>
     </div>
 
     {/* 🧭 15m Trade Setup Filter */}
