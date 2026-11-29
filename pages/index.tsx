@@ -5340,9 +5340,27 @@ latestRSI,
             <td className="px-2 py-2 text-center whitespace-nowrap">
               <PriceChangePercent percent={s.priceChangePercent} />
             </td>
-            <td className={`px-2 py-2 text-center font-semibold whitespace-nowrap ${s.todayChangePercent == null ? 'text-gray-500' : s.todayChangePercent > 0 ? 'text-green-400' : s.todayChangePercent < 0 ? 'text-red-400' : 'text-gray-300'}`}>
-              {s.todayChangePercent == null ? 'N/A' : `${s.todayChangePercent > 0 ? '+' : ''}${Number(s.todayChangePercent).toFixed(2)}%`}
-              <div className="text-[9px] text-gray-500 font-normal">PH midnight · 15m only</div>
+            <td className="px-2 py-2 text-center whitespace-nowrap">
+              {(() => {
+                const todayChange = s.todayChangePercent;
+                const isValid = todayChange !== null && todayChange !== undefined && Number.isFinite(Number(todayChange));
+                const badgeClass = !isValid
+                  ? 'border-gray-600 bg-gray-800/70 text-gray-400'
+                  : Number(todayChange) > 0
+                    ? 'border-green-500/50 bg-green-500/15 text-green-300'
+                    : Number(todayChange) < 0
+                      ? 'border-red-500/50 bg-red-500/15 text-red-300'
+                      : 'border-gray-500/50 bg-gray-500/10 text-gray-300';
+
+                return (
+                  <span className={`inline-flex min-w-[76px] items-center justify-center rounded-md border px-2.5 py-1 font-bold tabular-nums ${badgeClass}`}>
+                    {isValid
+                      ? `${Number(todayChange) > 0 ? '+' : ''}${Number(todayChange).toFixed(2)}%`
+                      : 'N/A'}
+                  </span>
+                );
+              })()}
+              <div className="mt-1 text-[9px] text-gray-500 font-normal">PH midnight · 15m only</div>
             </td>
             <td className="px-2 py-2 text-center whitespace-nowrap">
               {(() => { const condition = getFoundationMarketCondition(s); const color = condition.includes('BULLISH') ? 'text-green-400' : condition.includes('BEARISH') ? 'text-red-400' : 'text-gray-300'; return <span className={`font-semibold ${color}`}>{condition}</span>; })()}
