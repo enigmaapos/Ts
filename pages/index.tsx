@@ -2296,19 +2296,6 @@ const ema14InsideResultsCount = filteredSignals.filter(
   (s) => s.ema14InsideResults?.some(r => r.inside)
 ).length;
 
-// Foundation dashboard counts are based on all successfully analyzed signals,
-// not the currently filtered/paginated table.
-const foundationCounts = signals.reduce((counts: any, signal: any) => {
-  const condition = getFoundationMarketCondition(signal);
-  const breakout = getFoundationBreakoutStatus(signal);
-  if (condition.includes('BULLISH')) counts.bullish++;
-  if (condition.includes('BEARISH')) counts.bearish++;
-  if (condition === 'BULLISH RECOVERY') counts.recovery++;
-  if (condition === 'BEARISH PULLBACK') counts.pullback++;
-  if (breakout === 'NO BREAKOUT') counts.noBreakout++;
-  return counts;
-}, { bullish: 0, bearish: 0, recovery: 0, pullback: 0, noBreakout: 0 });
-
 // 🔹 Price Change Statistics
 // 24H summary is intentionally independent of active table filters, matching
 // the all-symbol Funding Rate Summary behavior.
@@ -2385,6 +2372,20 @@ return {
   divergenceFromLevelCount
 };
 }, [filteredSignals, fundingRates, activeFuturesSymbols]);
+
+// Dashboard counts intentionally use the complete analyzed signal set,
+// independently of the table filters and pagination.
+const foundationCounts = useMemo(() => signals.reduce((counts: any, signal: any) => {
+  const condition = getFoundationMarketCondition(signal);
+  const breakout = getFoundationBreakoutStatus(signal);
+  if (condition.includes('BULLISH')) counts.bullish++;
+  if (condition.includes('BEARISH')) counts.bearish++;
+  if (condition === 'BULLISH RECOVERY') counts.recovery++;
+  if (condition === 'BEARISH PULLBACK') counts.pullback++;
+  if (breakout === 'NO BREAKOUT') counts.noBreakout++;
+  return counts;
+}, { bullish: 0, bearish: 0, recovery: 0, pullback: 0, noBreakout: 0 }),
+[signals]);
 
 const signalCounts = useMemo(() => {
   const counts = {
