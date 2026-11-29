@@ -163,6 +163,146 @@ function calculateRSI(closes: number[], period = 3): number[] {
 
 
 /**
+ * Generic OHLCV accumulation heuristic adapted from the user's reference scanner.
+ * It is CPU-only: it never makes network requests. Call it with already-loaded candles.
+ */
+function detectAccumulationGeneric(
+  candles: Candle[],
+  period = 30,
+  sensitivity = 50
+) {
+  const closes = candles.map(c => Number(c.close));
+  const lows = candles.map(c => Number(c.low));
+  const volumes = candles.map(c => Number(c.volume));
+  const len = Math.min(period, closes.length);
+
+  if (len < 10 || ![...closes, ...lows, ...volumes].every(Number.isFinite)) {
+    return { isAccum: false, score: 0, reasons: [] as string[], confidence: 0, relSD: 0, available: false };
+  }
+
+  const sliceC = closes.slice(-len);
+  const sliceL = lows.slice(-len);
+  const sliceV = volumes.slice(-len);
+  const mean = sliceC.reduce((sum, value) => sum + value, 0) / sliceC.length;
+  const variance = sliceC.reduce((sum, value) => sum + Math.pow(value - mean, 2), 0) / sliceC.length;
+  const sd = Math.sqrt(variance);
+  const relSD = mean ? (sd / mean) * 100 : 0;
+  const reasons: string[] = [];
+  let score = 0;
+
+  const safeSensitivity = Math.max(0, Math.min(100, Number(sensitivity) || 50));
+  const strictThreshold = 2.5;
+  const looseThreshold = 6.0;
+  const relSDThreshold = strictThreshold + (1 - safeSensitivity / 100) * (looseThreshold - strictThreshold);
+
+  if (relSD <= relSDThreshold) {
+    score += 3;
+    reasons.push(`low volatility ${relSD.toFixed(2)}% ≤ ${relSDThreshold.toFixed(2)}%`);
+  } else if (relSD <= relSDThreshold * 1.6) {
+    score += 1;
+    reasons.push(`reduced volatility ${relSD.toFixed(2)}%`);
+  }
+
+  let lowerLowCount = 0;
+  for (let i = 1; i < sliceL.length; i++) {
+    if (sliceL[i] < sliceL[i - 1]) lowerLowCount++;
+  }
+  const lowerLowMax = 2 + Math.round((100 - safeSensitivity) / 50);
+  if (lowerLowCount <= lowerLowMax) {
+    score += 2;
+    reasons.push(`limited lower-lows (${lowerLowCount} ≤ ${lowerLowMax})`);
+  } else {
+    reasons.push(`lower-lows (${lowerLowCount})`);
+  }
+
+  const volumeWindow = Math.min(8, sliceV.length);
+  const volumeBaseline = sliceV.slice(-volumeWindow).reduce((sum, value) => sum + value, 0) / volumeWindow || 0.000001;
+  let upCount = 0;
+  let upVolHigher = 0;
+  for (let i = 1; i < sliceC.length; i++) {
+    if (sliceC[i] > sliceC[i - 1]) {
+      upCount++;
+      if (sliceV[i] > volumeBaseline * (1 + (50 - safeSensitivity) / 200)) upVolHigher++;
+    }
+  }
+  if (upCount >= 3 && upVolHigher >= Math.max(1, Math.round(upCount * 0.4))) {
+    score += 3;
+    reasons.push(`buyers on higher-volume up-bars (${upVolHigher}/${upCount})`);
+  } else if (upCount >= 2) {
+    score += 1;
+    reasons.push(`some up bars (${upCount})`);
+  }
+
+  const ema14 = calculateEMA(sliceC, Math.min(14, sliceC.length)).at(-1);
+  const ema21 = calculateEMA(sliceC, Math.min(21, sliceC.length)).at(-1);
+  if (Number.isFinite(ema14) && Number.isFinite(ema21)) {
+    const slope = Number(ema14) - Number(ema21);
+    const slopeThreshold = (safeSensitivity / 100) * (Number(ema21) * 0.01);
+    if (slope >= -slopeThreshold) {
+      score += 2;
+      reasons.push('EMAs flat/turning up');
+    } else if (Math.abs(slope) < (Number(ema21) * 0.002 || 0.0001)) {
+      score += 1;
+      reasons.push('EMAs flattening');
+    }
+  }
+
+  const rsiSeries = calculateRSI(closes, 14);
+  const rsi = rsiSeries.at(-1);
+  if (Number.isFinite(rsi) && Number(rsi) >= 36 - (safeSensitivity / 20)) {
+    score += 1;
+    reasons.push(`RSI stabilizing (${Number(rsi).toFixed(1)})`);
+  }
+
+  const peak = Math.max(...sliceC);
+  const latest = sliceC[sliceC.length - 1];
+  const dropPct = peak ? ((peak - latest) / peak) * 100 : 0;
+  const requiredDrop = 8 - Math.round(safeSensitivity / 20);
+  if (dropPct >= Math.max(4, requiredDrop)) {
+    score += 1;
+    reasons.push(`follows drop ${dropPct.toFixed(1)}% (req ${Math.max(4, requiredDrop)}%)`);
+  }
+
+  const maxScore = 12;
+  const confidence = Math.min(99, Math.round((score / maxScore) * 100));
+  const isAccum = score >= Math.max(6, Math.round(6 * (0.8 + (50 - safeSensitivity) / 200)));
+  return { isAccum, score, reasons, confidence, relSD, available: true };
+}
+
+function combineMultiTimeframeAccumulation(
+  results: { tf: '15m' | '1h' | '4h'; result: ReturnType<typeof detectAccumulationGeneric> }[],
+  sensitivity = 50
+) {
+  const weights = { '15m': 0.8, '1h': 1.0, '4h': 1.2 };
+  const allAvailable = results.length === 3 && results.every(item => item.result.available);
+  if (!allAvailable) {
+    return {
+      available: false, isAccum: false, confidence: 0, status: 'DATA INCOMPLETE',
+      score15m: null, score1h: null, score4h: null,
+      confidence15m: null, confidence1h: null, confidence4h: null,
+      timeframes: Object.fromEntries(results.map(item => [item.tf, item.result]))
+    };
+  }
+
+  const weightSum = results.reduce((sum, item) => sum + weights[item.tf], 0);
+  const combinedConfidence = Math.round(
+    results.reduce((sum, item) => sum + item.result.confidence * weights[item.tf], 0) / weightSum
+  );
+  const threshold = Math.max(45, (100 - Math.max(0, Math.min(100, Number(sensitivity) || 50))) * 0.6);
+  const isAccum = combinedConfidence >= threshold;
+  const byTf = Object.fromEntries(results.map(item => [item.tf, item.result])) as Record<string, ReturnType<typeof detectAccumulationGeneric>>;
+
+  return {
+    available: true, isAccum, confidence: combinedConfidence,
+    status: isAccum ? 'ACCUMULATION' : 'NOT CONFIRMED',
+    score15m: byTf['15m'].score, score1h: byTf['1h'].score, score4h: byTf['4h'].score,
+    confidence15m: byTf['15m'].confidence, confidence1h: byTf['1h'].confidence, confidence4h: byTf['4h'].confidence,
+    timeframes: byTf
+  };
+}
+
+
+/**
  * Detects a confirmed 3-point bearish divergence on DAILY candles.
  *
  * Detection order is intentional:
@@ -1492,6 +1632,32 @@ function buildZoneTradePlan(
   };
 }
 
+function TablePagination({ page, setPage, totalRows, pageSize = 40 }: {
+  page: number;
+  setPage: (page: number) => void;
+  totalRows: number;
+  pageSize?: number;
+}) {
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const first = totalRows === 0 ? 0 : safePage * pageSize + 1;
+  const last = Math.min(totalRows, (safePage + 1) * pageSize);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 px-2 py-2 text-xs text-gray-400">
+      <span>Showing {first}–{last} of {totalRows} · {pageSize} per page</span>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={safePage <= 0}
+          onClick={() => setPage(Math.max(0, safePage - 1))}
+          className="rounded border border-gray-600 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed">Previous</button>
+        <span>Page {safePage + 1} / {totalPages}</span>
+        <button type="button" disabled={safePage >= totalPages - 1}
+          onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+          className="rounded border border-gray-600 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed">Next</button>
+      </div>
+    </div>
+  );
+}
+
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
   const analyzedSymbolSet = useMemo(() => new Set(signals.map((s: any) => s.symbol)), [signals]);
@@ -1524,6 +1690,11 @@ const [coinListView, setCoinListView] = useState<'not-favorites' | 'favorites' |
   const [sortField, setSortField] = useState<string>('symbol');
 const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 const [tablePage, setTablePage] = useState(0);
+const [possibleReversalPage, setPossibleReversalPage] = useState(0);
+const [confirmedReversalPage, setConfirmedReversalPage] = useState(0);
+const [srRejectionPage, setSrRejectionPage] = useState(0);
+const [zoneTradePage, setZoneTradePage] = useState(0);
+const [dailyReversalPage, setDailyReversalPage] = useState(0);
 const TABLE_PAGE_SIZE = 40;
 const [trendFilters, setTrendFilters] = useState<string[]>([]);
   const [signalFilter, setSignalFilter] = useState<string | null>(null);
@@ -1853,6 +2024,21 @@ const sortByMasterOrder = (rows: any[]) => [...rows].sort((a: any, b: any) => {
   return String(a?.symbol ?? '').localeCompare(String(b?.symbol ?? ''));
 });
 
+const srRejectionRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) => {
+  if (!masterVisibleSymbolSet.has(s.symbol)) return false;
+  const symbolMatches = !search.trim() || String(s.symbol ?? '').toLowerCase().includes(search.trim().toLowerCase());
+  const isFavorite = favorites.has(s.symbol);
+  const favoriteMatches = coinListView === 'all' ||
+    (coinListView === 'favorites' ? isFavorite : !isFavorite);
+  if (!symbolMatches || !favoriteMatches) return false;
+  const status = s.strict15MRejection?.status;
+  if (srRejectionFilter === 'confirmed') return status === 'REJECTION CONFIRMED';
+  if (srRejectionFilter === 'breakout') return status === 'BREAKOUT CONFIRMED';
+  if (srRejectionFilter === 'testing') return status === 'TESTING' || status === 'REJECTION FORMING';
+  if (srRejectionFilter === 'waiting') return status === 'WAITING FOR TEST';
+  return true;
+})), [signals, masterVisibleSymbolSet, search, favorites, coinListView, srRejectionFilter, sortField, sortOrder]);
+
 const dailyReversalRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) => {
   if (!masterVisibleSymbolSet.has(s.symbol)) return false;
   const d = s.dailyReversal;
@@ -1914,6 +2100,18 @@ const confirmedReversalTableSignals = useMemo(() => {
 }, [signals, confirmedReversalTableFilter, confirmedReversalExpanded,
     searchTerm, coinListView, favorites, masterVisibleSymbolSet, sortField, sortOrder]);
 
+// Pagination is display-only: all scans, filters and master sorting operate on the complete datasets.
+const pageSlice = (rows: any[], page: number) => rows.slice(
+  Math.min(page, Math.max(0, Math.ceil(rows.length / TABLE_PAGE_SIZE) - 1)) * TABLE_PAGE_SIZE,
+  (Math.min(page, Math.max(0, Math.ceil(rows.length / TABLE_PAGE_SIZE) - 1)) + 1) * TABLE_PAGE_SIZE
+);
+const visiblePossibleReversalRows = useMemo(() => pageSlice(possibleReversalTableSignals, possibleReversalPage), [possibleReversalTableSignals, possibleReversalPage]);
+const visibleConfirmedReversalRows = useMemo(() => pageSlice(confirmedReversalTableSignals, confirmedReversalPage), [confirmedReversalTableSignals, confirmedReversalPage]);
+const visibleSrRejectionRows = useMemo(() => pageSlice(srRejectionRows, srRejectionPage), [srRejectionRows, srRejectionPage]);
+const visibleZoneTradeRows = useMemo(() => pageSlice(zoneTradeRows, zoneTradePage), [zoneTradeRows, zoneTradePage]);
+const visibleDailyReversalRows = useMemo(() => pageSlice(dailyReversalRows, dailyReversalPage), [dailyReversalRows, dailyReversalPage]);
+
+
 
 // Render only one page of results. The scanner still analyzes every eligible
 // symbol; pagination limits DOM work rather than reducing market coverage.
@@ -1928,11 +2126,22 @@ const visibleTableSignals = useMemo(() => {
 // reset on incoming scan batches, so the current page remains stable.
 useEffect(() => {
   setTablePage(0);
+  setPossibleReversalPage(0);
+  setConfirmedReversalPage(0);
+  setSrRejectionPage(0);
+  setZoneTradePage(0);
+  setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, timeframe,
     priceChange24hFilter, fundingRateFilter, mtfAlignmentFilter,
     mtfTrendDirectionFilter, rsi14Filter, touchedEMA200Filter,
     touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, sortField, sortOrder]);
+
+// Keep each table on its first page when its own local filter changes.
+useEffect(() => { setPossibleReversalPage(0); }, [possibleReversalTableFilter]);
+useEffect(() => { setConfirmedReversalPage(0); }, [confirmedReversalTableFilter]);
+useEffect(() => { setSrRejectionPage(0); }, [srRejectionFilter]);
+useEffect(() => { setDailyReversalPage(0); }, [dailyReversalFilter]);
 
 const toggleSort = (field: string) => {
   if (sortField === field) {
@@ -2285,13 +2494,13 @@ const signalCounts = useMemo(() => {
     const klineCache = new Map<string, { expiresAt: number; raw: any[] }>();
     const KLINE_CACHE_TTL_MS = 5_000;
     const MONTHLY_KLINE_CACHE_TTL_MS = 5 * 60 * 1000;
-    const fetchKlines = async (symbol: string, interval: string, label: string) => {
-      const cacheKey = `${symbol}:${interval}`;
+    const fetchKlines = async (symbol: string, interval: string, label: string, limit = 500) => {
+      const cacheKey = `${symbol}:${interval}:${limit}`;
       const cached = klineCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) return cached.raw;
 
       const raw = await safeFetchJson<any[]>(
-        `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=500`,
+        `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`,
         label
       );
       const ttl = interval === '1M' ? MONTHLY_KLINE_CACHE_TTL_MS : KLINE_CACHE_TTL_MS;
@@ -2551,11 +2760,12 @@ await delay(0);
 if (!isMounted) throw new Error('Scanner stopped');
 const alignmentTimeframes = ['15m', '2h', '4h', '1d', '1M'] as const;
 type AlignmentTimeframe = typeof alignmentTimeframes[number];
+const requestedTimeframes = [...alignmentTimeframes, '1h'] as const;
 
-const loadedTimeframes = await Promise.all(alignmentTimeframes.map(async (tf) => {
+const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) => {
   if (tf === interval) return { tf, tfCandles: candles, error: null as string | null };
   try {
-    const tfRaw = await fetchKlines(symbol, tf, `${symbol} ${tf} metrics klines`);
+    const tfRaw = await fetchKlines(symbol, tf, `${symbol} ${tf} metrics klines`, tf === '1h' ? 30 : 500);
     const tfCandles: Candle[] = tfRaw.map((c: any) => ({
       timestamp: +c[0], open: +c[1], high: +c[2], low: +c[3],
       close: +c[4], volume: +c[5], closeTime: +c[6]
@@ -2566,6 +2776,32 @@ const loadedTimeframes = await Promise.all(alignmentTimeframes.map(async (tf) =>
   }
 }));
 
+
+const accumulationSensitivity = 50;
+const accumulation15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
+const accumulation1hLoaded = loadedTimeframes.find(x => x.tf === '1h');
+const accumulation4hLoaded = loadedTimeframes.find(x => x.tf === '4h');
+const accumulation = combineMultiTimeframeAccumulation([
+  {
+    tf: '15m',
+    result: accumulation15mLoaded && !accumulation15mLoaded.error
+      ? detectAccumulationGeneric(accumulation15mLoaded.tfCandles, 30, accumulationSensitivity)
+      : { isAccum: false, score: 0, reasons: [], confidence: 0, relSD: 0, available: false }
+  },
+  {
+    tf: '1h',
+    result: accumulation1hLoaded && !accumulation1hLoaded.error
+      ? detectAccumulationGeneric(accumulation1hLoaded.tfCandles, 30, accumulationSensitivity)
+      : { isAccum: false, score: 0, reasons: [], confidence: 0, relSD: 0, available: false }
+  },
+  {
+    tf: '4h',
+    result: accumulation4hLoaded && !accumulation4hLoaded.error
+      ? detectAccumulationGeneric(accumulation4hLoaded.tfCandles, 20, accumulationSensitivity)
+      : { isAccum: false, score: 0, reasons: [], confidence: 0, relSD: 0, available: false }
+  }
+], accumulationSensitivity);
+
 const multiTimeframeAlignment: Record<string, any> = {};
 for (const loaded of loadedTimeframes) {
   // Yield between timeframe calculations so the browser can paint and process
@@ -2573,6 +2809,7 @@ for (const loaded of loadedTimeframes) {
   await delay(0);
   if (!isMounted) throw new Error('Scanner stopped');
   const tf = loaded.tf;
+  if (tf === '1h') continue; // 1h is fetched with 30 candles for accumulation only.
   try {
     const minimumCandles = tf === '1M' ? 15 : 200;
     if (loaded.error || loaded.tfCandles.length < minimumCandles) {
@@ -2899,7 +3136,7 @@ const zoneTradePlan = buildZoneTradePlan(strict15MRejection, fourHourSupportResi
 const availableAlignmentCount = alignmentTimeframes.filter(tf => multiTimeframeAlignment[tf]?.aligned !== null).length;
 const alignedTimeframeCount = alignmentTimeframes.filter(tf => multiTimeframeAlignment[tf]?.aligned === true).length;
 const overallMultiTimeframeAlignment = availableAlignmentCount
-  ? `${alignedTimeframeCount}/5 ALIGNED (${availableAlignmentCount}/5 DATA)` : 'N/A';
+  ? `${alignedTimeframeCount}/${alignmentTimeframes.length} ALIGNED (${availableAlignmentCount}/${alignmentTimeframes.length} DATA)` : 'N/A';
 
 const dailyLoaded = loadedTimeframes.find(x => x.tf === '1d');
 const dailyReversal = dailyLoaded && !dailyLoaded.error ? detectClosedDailyReversal(dailyLoaded.tfCandles) : { available:false, pattern:'1D DATA UNAVAILABLE', direction:'NONE', score:null, status:'NO DATA', candleTime:null, close:null, rsi14:null, ema14:null, ema50:null, ema200:null, volumeRatio:null, wickRatio:null, reason:dailyLoaded?.error ?? 'Daily candles unavailable' };
@@ -3940,6 +4177,7 @@ opens,
   divergenceFromLevelCount: summaryCounts.divergenceFromLevelCount,
 mainTrend,
   multiTimeframeAlignment,
+  accumulation,
   fourHourSupportResistance,
   strict15MRejection,
   fifteenMinuteTrendline,
@@ -4762,6 +5000,7 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Accumulation (15m / 1h / 4h)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m — PH Session</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Trade Setup</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Possible Reversal</th>
@@ -4977,6 +5216,23 @@ latestRSI,
             <td className="px-2 py-2 text-center whitespace-nowrap">
               <PriceChangePercent percent={s.priceChangePercent} />
             </td>
+            <td className="px-2 py-2 text-center align-top min-w-[175px]">
+              {(() => {
+                const a = s.accumulation;
+                if (!a?.available) {
+                  return <div className="text-gray-500">N/A — 15m / 1h / 4h data incomplete</div>;
+                }
+                const statusClass = a.isAccum ? 'text-green-400' : 'text-gray-300';
+                return (
+                  <div className="flex flex-col gap-1 leading-tight">
+                    <strong className={statusClass}>{a.status} · {a.confidence}%</strong>
+                    <span className="text-gray-300">15m: {a.confidence15m}% ({a.score15m}/12)</span>
+                    <span className="text-gray-300">1h: {a.confidence1h}% ({a.score1h}/12)</span>
+                    <span className="text-gray-300">4h: {a.confidence4h}% ({a.score4h}/12)</span>
+                  </div>
+                );
+              })()}
+            </td>
             {renderTimeframe('15m')}
             <td className="px-3 py-2 text-center align-middle min-w-[145px]">
               {(() => {
@@ -5172,7 +5428,7 @@ latestRSI,
             </tr>
           </thead>
           <tbody>
-            {possibleReversalTableSignals.map(s => {
+            {visiblePossibleReversalRows.map(s => {
               const r = s.multiTimeframeAlignment?.['15m']?.possibleReversal;
               const sell = r?.signal === 'SELL';
               return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
@@ -5200,6 +5456,7 @@ latestRSI,
             {possibleReversalTableSignals.length === 0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No possible reversal BUY/SELL signals match this filter.</td></tr>}
           </tbody>
         </table>
+        <TablePagination page={possibleReversalPage} setPage={setPossibleReversalPage} totalRows={possibleReversalTableSignals.length} pageSize={TABLE_PAGE_SIZE} />
       </div>
       </>}
     </section>
@@ -5248,7 +5505,7 @@ latestRSI,
             </tr>
           </thead>
           <tbody>
-            {confirmedReversalTableSignals.map(s => {
+            {visibleConfirmedReversalRows.map(s => {
               const r = s.multiTimeframeAlignment?.['15m']?.confirmedReversal;
               const sell = r?.signal === 'SELL';
               return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
@@ -5277,6 +5534,7 @@ latestRSI,
             {confirmedReversalTableSignals.length === 0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No confirmed continuation BUY/SELL signals match this filter.</td></tr>}
           </tbody>
         </table>
+        <TablePagination page={confirmedReversalPage} setPage={setConfirmedReversalPage} totalRows={confirmedReversalTableSignals.length} pageSize={TABLE_PAGE_SIZE} />
       </div>
       </>}
     </section>
@@ -5311,20 +5569,7 @@ latestRSI,
               <th className="p-2">Wick / Range</th><th className="p-2">15M Volume / Avg</th><th className="p-2">Strength</th><th className="p-2">15M Candle Time</th><th className="p-2">Reason</th>
             </tr></thead>
             <tbody>
-              {sortByMasterOrder(signals.filter(s => {
-                if (!masterVisibleSymbolSet.has(s.symbol)) return false;
-                const symbolMatches = !search.trim() || String(s.symbol ?? '').toLowerCase().includes(search.trim().toLowerCase());
-                const isFavorite = favorites.has(s.symbol);
-                const favoriteMatches = coinListView === 'all' ||
-                  (coinListView === 'favorites' ? isFavorite : !isFavorite);
-                if (!symbolMatches || !favoriteMatches) return false;
-                const status = s.strict15MRejection?.status;
-                if (srRejectionFilter === 'confirmed') return status === 'REJECTION CONFIRMED';
-                if (srRejectionFilter === 'breakout') return status === 'BREAKOUT CONFIRMED';
-                if (srRejectionFilter === 'testing') return status === 'TESTING' || status === 'REJECTION FORMING';
-                if (srRejectionFilter === 'waiting') return status === 'WAITING FOR TEST';
-                return true;
-              })).map(s => {
+              {visibleSrRejectionRows.map(s => {
                 const sr = s.fourHourSupportResistance ?? {};
                 const r = s.strict15MRejection ?? {};
                 const fmtZone = (z: any) => z && Number.isFinite(z.low) && Number.isFinite(z.high) ? `${Number(z.low).toPrecision(7)} – ${Number(z.high).toPrecision(7)}` : 'N/A';
@@ -5396,6 +5641,7 @@ latestRSI,
               })}
             </tbody>
           </table>
+        <TablePagination page={srRejectionPage} setPage={setSrRejectionPage} totalRows={srRejectionRows.length} pageSize={TABLE_PAGE_SIZE} />
         </div>
       </>}
     </section>
@@ -5424,7 +5670,7 @@ latestRSI,
               <th className="p-2">4H TP3</th><th className="p-2">4H R:R</th><th className="p-2">Status</th>
             </tr></thead>
             <tbody>
-              {zoneTradeRows.map(s => {
+              {visibleZoneTradeRows.map(s => {
                   const p = s.zoneTradePlan ?? {};
                   const breakoutZoneSide = p.breakoutZone?.side;
                   const breakoutStatusLabel =
@@ -5496,6 +5742,7 @@ latestRSI,
               {zoneTradeRows.length === 0 && <tr><td colSpan={12} className="p-4 text-center text-gray-500">No matching symbols have a calculated Table 5 plan. Check the search/favorite filter or wait for a qualifying completed 15M setup.</td></tr>}
             </tbody>
           </table>
+        <TablePagination page={zoneTradePage} setPage={setZoneTradePage} totalRows={zoneTradeRows.length} pageSize={TABLE_PAGE_SIZE} />
         </div>
       </>}
     </section>
@@ -5526,7 +5773,7 @@ latestRSI,
               <th className="p-2 text-left">Symbol</th><th className="p-2">1D Closed Pattern</th><th className="p-2">Direction</th><th className="p-2">Score / Status</th><th className="p-2">1D RSI(14)</th><th className="p-2">EMA14 / 50 / 200</th><th className="p-2">Volume</th><th className="p-2">Wick / Range</th><th className="p-2">4H Context</th><th className="p-2">15M Execution</th><th className="p-2">Daily Candle Close (PH)</th>
             </tr></thead>
             <tbody>
-              {dailyReversalRows.map((s:any) => { const d=s.dailyReversal; const mtf=s.multiTimeframeAlignment??{}; const four=mtf['4h']??{}; const fifteen=mtf['15m']??{}; const bull=d.direction==='BULLISH'; return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
+              {visibleDailyReversalRows.map((s:any) => { const d=s.dailyReversal; const mtf=s.multiTimeframeAlignment??{}; const four=mtf['4h']??{}; const fifteen=mtf['15m']??{}; const bull=d.direction==='BULLISH'; return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
                 <td className="p-2 font-semibold whitespace-nowrap"><button type="button" onClick={()=>toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol)?'text-yellow-300':'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol)?'★':'☆'}</button>{s.symbol}</td>
                 <td className="p-2 text-center font-semibold whitespace-normal">{d.pattern}</td>
                 <td className={`p-2 text-center font-bold ${bull?'text-green-300':d.direction==='BEARISH'?'text-red-300':'text-yellow-300'}`}>{d.direction}</td>
@@ -5542,6 +5789,7 @@ latestRSI,
               {dailyReversalRows.length===0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No matching closed 1D reversal patterns in the scanned symbols. The current/forming daily candle is excluded.</td></tr>}
             </tbody>
           </table>
+        <TablePagination page={dailyReversalPage} setPage={setDailyReversalPage} totalRows={dailyReversalRows.length} pageSize={TABLE_PAGE_SIZE} />
         </div>
       </>}
     </section>
