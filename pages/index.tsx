@@ -1684,6 +1684,106 @@ function getFoundationBreakoutStatus(signal: any): string {
   return 'UNCONFIRMED';
 }
 
+
+function calculateExtremeUpsidePotential(args: {
+  candles15m: Candle[]; candles1h: Candle[]; candles4h: Candle[];
+  accumulation: any; quoteVolume24h: number | null;
+}) {
+  const { candles15m, candles1h, candles4h, accumulation, quoteVolume24h } = args;
+  const valid = (rows: Candle[]) => rows.filter(c =>
+    Number.isFinite(c.close) && c.close > 0 && Number.isFinite(c.volume) && c.volume >= 0 &&
+    Number.isFinite(c.high) && Number.isFinite(c.low) && c.high >= c.low
+  );
+  const m15 = valid(candles15m), h1 = valid(candles1h), h4 = valid(candles4h);
+  const parts: Record<string, { score: number | null; max: number; detail: string }> = {};
+  const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
+
+  // Accumulation: reuse the existing multi-timeframe accumulation detector.
+  const accConfidence = Number(accumulation?.confidence);
+  parts.accumulation = {
+    score: Number.isFinite(accConfidence) ? Math.round(clamp(accConfidence / 100) * 20) : null,
+    max: 20,
+    detail: Number.isFinite(accConfidence) ? `${Math.round(accConfidence)}% existing accumulation confidence` : 'Unavailable'
+  };
+
+  // Relative volume: compare the latest completed candle with the prior 20 completed candles.
+  const relVol = (rows: Candle[]) => {
+    const completed = rows.filter(c => c.closeTime <= Date.now());
+    if (completed.length < 21) return null;
+    const recent = completed[completed.length - 1];
+    const baseline = completed.slice(-21, -1).reduce((sum, c) => sum + c.volume, 0) / 20;
+    return baseline > 0 ? recent.volume / baseline : null;
+  };
+  const rv15 = relVol(m15), rv4 = relVol(h4);
+  const bestRV = [rv15, rv4].filter((v): v is number => v !== null && Number.isFinite(v));
+  const volumeScore = bestRV.length ? Math.round(clamp((Math.max(...bestRV) - 1) / 2) * 20) : null;
+  parts.volume = { score: volumeScore, max: 20, detail: bestRV.length ? `15m ${rv15?.toFixed(2) ?? '—'}× · 4h ${rv4?.toFixed(2) ?? '—'}×` : 'Insufficient completed candles' };
+
+  // Structure: EMA alignment and higher-low progression, using completed candles only.
+  const structureFor = (rows: Candle[]) => {
+    const completed = rows.filter(c => c.closeTime <= Date.now());
+    if (completed.length < 205) return null;
+    const closes = completed.map(c => c.close);
+    const e50 = calculateEMA(closes, 50).at(-1);
+    const e200 = calculateEMA(closes, 200).at(-1);
+    const price = closes.at(-1)!;
+    const recent = completed.slice(-8);
+    const firstLow = Math.min(...recent.slice(0, 4).map(c => c.low));
+    const lastLow = Math.min(...recent.slice(4).map(c => c.low));
+    return (price > e50 ? 1 : 0) + (e50 > e200 ? 1 : 0) + (lastLow > firstLow ? 1 : 0);
+  };
+  const structures = [structureFor(h1), structureFor(h4)].filter((v): v is number => v !== null);
+  parts.structure = {
+    score: structures.length ? Math.round((structures.reduce((a,b)=>a+b,0) / (structures.length * 3)) * 20) : null,
+    max: 20,
+    detail: structures.length ? `${structures.reduce((a,b)=>a+b,0)} of ${structures.length * 3} structure checks` : 'Insufficient 1h/4h history'
+  };
+
+  // Compression: ATR-like average candle range relative to price, compared with prior range.
+  const compressionFor = (rows: Candle[]) => {
+    const completed = rows.filter(c => c.closeTime <= Date.now());
+    if (completed.length < 41) return null;
+    const ranges = completed.slice(-40).map(c => (c.high - c.low) / Math.max(c.close, Number.EPSILON));
+    const recent = ranges.slice(-10).reduce((a,b)=>a+b,0)/10;
+    const prior = ranges.slice(0,30).reduce((a,b)=>a+b,0)/30;
+    return prior > 0 ? recent / prior : null;
+  };
+  const compression = compressionFor(h4);
+  parts.compression = {
+    score: compression === null ? null : Math.round(clamp((1.25 - compression) / 0.75) * 15),
+    max: 15,
+    detail: compression === null ? 'Insufficient 4h history' : `Recent range / prior range: ${compression.toFixed(2)}`
+  };
+
+  // Futures positioning is deliberately not guessed: OI and taker flow are not yet fetched.
+  parts.positioning = { score: null, max: 15, detail: 'Open Interest / taker flow not yet integrated' };
+
+  const liquidityScore = quoteVolume24h !== null && Number.isFinite(quoteVolume24h)
+    ? Math.round(clamp(quoteVolume24h / 5_000_000) * 10) : null;
+  parts.liquidity = { score: liquidityScore, max: 10, detail: quoteVolume24h !== null ? `24h quote volume $${quoteVolume24h.toLocaleString('en-US',{maximumFractionDigits:0})}` : 'Unavailable' };
+
+  const scored = Object.values(parts).filter(p => p.score !== null);
+  const availableMax = scored.reduce((sum,p)=>sum+p.max,0);
+  const earned = scored.reduce((sum,p)=>sum+(p.score ?? 0),0);
+  const score = availableMax > 0 ? Math.round(earned / availableMax * 100) : 0;
+  const coverage = Math.round(availableMax);
+  const stage = coverage < 60 ? 'INSUFFICIENT DATA'
+    : score >= 90 ? 'EXCEPTIONAL CONDITIONS'
+    : score >= 75 ? 'STRONG EXPANSION SETUP'
+    : score >= 60 ? 'ACCUMULATION CANDIDATE'
+    : score >= 40 ? 'EARLY WATCH' : 'LOW EVIDENCE';
+  const breakoutStatus = (() => {
+    const latest = m15.filter(c => c.closeTime <= Date.now()).slice(-2);
+    const prior = m15.filter(c => c.closeTime <= Date.now()).slice(-22, -2);
+    if (latest.length < 2 || prior.length < 5) return 'UNCONFIRMED';
+    const resistance = Math.max(...prior.map(c=>c.high));
+    const last = latest[latest.length-1];
+    return last.close > resistance ? 'BREAKOUT CONFIRMED'
+      : last.high > resistance ? 'BREAKOUT DEVELOPING' : 'NOT BROKEN OUT';
+  })();
+  return { score, coverage, stage, breakoutStatus, parts };
+}
+
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
   const analyzedSymbolSet = useMemo(() => new Set(signals.map((s: any) => s.symbol)), [signals]);
@@ -1763,6 +1863,7 @@ const toggleFavorite = (symbol: string) => {
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
+const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'confirmed'>('all');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
 const [possibleReversalSortOrder, setPossibleReversalSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -2058,6 +2159,26 @@ const filteredAndSortedSignals = useMemo(() => {
   });
   return decorated.map(item => item.signal);
 }, [filteredSignals, sortField, sortOrder]);
+
+const eupRows = useMemo(() => {
+  const query = searchTerm;
+  return signals.filter((s: any) => {
+    if (!s?.extremeUpsidePotential) return false;
+    if (query && !String(s.symbol ?? '').toLowerCase().includes(query)) return false;
+    const eup = s.extremeUpsidePotential;
+    if (eup.coverage < 60) return false;
+    if (eupStageFilter === 'watch' && eup.stage !== 'EARLY WATCH') return false;
+    if (eupStageFilter === 'accumulation' && eup.stage !== 'ACCUMULATION CANDIDATE') return false;
+    if (eupStageFilter === 'strong' && eup.stage !== 'STRONG EXPANSION SETUP') return false;
+    if (eupStageFilter === 'exceptional' && eup.stage !== 'EXCEPTIONAL CONDITIONS') return false;
+    if (eupStageFilter === 'not-broken' && eup.breakoutStatus !== 'NOT BROKEN OUT') return false;
+    if (eupStageFilter === 'confirmed' && eup.breakoutStatus !== 'BREAKOUT CONFIRMED') return false;
+    return true;
+  }).sort((a: any, b: any) =>
+    (b.extremeUpsidePotential.score - a.extremeUpsidePotential.score) ||
+    String(a.symbol).localeCompare(String(b.symbol))
+  );
+}, [signals, searchTerm, eupStageFilter]);
 
 // Table 1 is the master view for every table. Build its symbol rank once so
 // Tables 2–6 can inherit the exact same order with a cheap O(n log n) rank sort,
@@ -4261,6 +4382,17 @@ opens,
 ) : null; 
 	      
         
+        const eup15m = loadedTimeframes.find(x => x.tf === '15m');
+        const eup1h = loadedTimeframes.find(x => x.tf === '1h');
+        const eup4h = loadedTimeframes.find(x => x.tf === '4h');
+        const extremeUpsidePotential = calculateExtremeUpsidePotential({
+          candles15m: eup15m && !eup15m.error ? eup15m.tfCandles : [],
+          candles1h: eup1h && !eup1h.error ? eup1h.tfCandles : [],
+          candles4h: eup4h && !eup4h.error ? eup4h.tfCandles : [],
+          accumulation,
+          quoteVolume24h: Number.isFinite(Number(ticker24h?.quoteVolume)) ? Number(ticker24h.quoteVolume) : null
+        });
+
         const selectedTimeframeDivergence = multiTimeframeAlignment[interval] ?? {};
         const bearishDivergence = selectedTimeframeDivergence.bearishDivergence ?? { divergence: false };
         const bullishDivergence = selectedTimeframeDivergence.bullishDivergence ?? { divergence: false };
@@ -4283,6 +4415,7 @@ mainTrend,
   fifteenMinuteReversal,
   zoneTradePlan,
   dailyReversal,
+  extremeUpsidePotential,
   overallMultiTimeframeAlignment,
   breakout,
   bullishBreakout,
@@ -5745,7 +5878,69 @@ latestRSI,
     </section>
 
     {/* 4H combined support/resistance with strict completed-15M rejection detector */}
-    <section className="mt-6 border border-purple-700/60 rounded-lg p-3 bg-gray-900/60">
+    
+    {/* Extreme Upside Potential — separate research classification; does not alter main scanner signals. */}
+    <section className="mt-6 border border-amber-700/60 rounded-lg p-3 bg-gray-900/60">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-lg font-bold text-amber-300">Extreme Upside Potential — Binance USDT Perpetuals</h2>
+          <p className="text-xs text-gray-400">Early expansion-condition research score, not a price prediction or probability of reaching any target. Uses existing 15m / 1h / 4h candles and 24h quote volume.</p>
+        </div>
+        <select value={eupStageFilter} onChange={e => setEupStageFilter(e.target.value as typeof eupStageFilter)}
+          className="px-2 py-1.5 rounded border border-amber-700 bg-gray-800 text-xs text-amber-200">
+          <option value="all">All EUP candidates</option>
+          <option value="watch">Early Watch</option>
+          <option value="accumulation">Accumulation Candidates</option>
+          <option value="strong">Strong Expansion Setups</option>
+          <option value="exceptional">Exceptional Conditions</option>
+          <option value="not-broken">Not Yet Broken Out</option>
+          <option value="confirmed">Breakout Confirmed</option>
+        </select>
+      </div>
+      <div className="flex flex-wrap gap-3 text-xs mb-2">
+        <span className="text-amber-200">Candidates: {eupRows.length}</span>
+        <span className="text-gray-400">Score is normalized across available inputs</span>
+        <span className="text-yellow-300">Open Interest / taker flow not yet integrated</span>
+      </div>
+      <div className="overflow-auto max-h-[55vh]">
+        <table className="w-full min-w-[1250px] text-xs border-collapse">
+          <thead className="sticky top-0 bg-gray-800 text-amber-200"><tr>
+            <th className="p-2 text-left">Symbol</th><th className="p-2">EUP Score</th><th className="p-2">Classification</th>
+            <th className="p-2">Data Coverage</th><th className="p-2">Accumulation</th><th className="p-2">Relative Volume</th>
+            <th className="p-2">4H Structure</th><th className="p-2">Compression</th><th className="p-2">24H Quote Volume</th><th className="p-2">Breakout Status</th>
+          </tr></thead>
+          <tbody>
+            {eupRows.map((s: any) => {
+              const e = s.extremeUpsidePotential;
+              const p = e.parts ?? {};
+              const stageColor = e.stage === 'EXCEPTIONAL CONDITIONS' || e.stage === 'STRONG EXPANSION SETUP'
+                ? 'text-green-300' : e.stage === 'ACCUMULATION CANDIDATE' ? 'text-cyan-300'
+                : e.stage === 'EARLY WATCH' ? 'text-yellow-300' : 'text-gray-400';
+              const part = (key: string) => p[key]?.score == null ? 'N/A' : `${p[key].score}/${p[key].max}`;
+              return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
+                <td className="p-2 font-semibold whitespace-nowrap">
+                  <button type="button" onClick={() => toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol) ? '★' : '☆'}</button>
+                  {s.symbol}
+                </td>
+                <td className="p-2 text-center font-bold tabular-nums text-amber-200">{e.score}/100</td>
+                <td className={`p-2 text-center font-semibold ${stageColor}`}>{e.stage}</td>
+                <td className="p-2 text-center">{e.coverage}%</td>
+                <td className="p-2 text-center">{part('accumulation')}</td>
+                <td className="p-2 text-center">{part('volume')}<div className="text-gray-500">{p.volume?.detail ?? ''}</div></td>
+                <td className="p-2 text-center">{part('structure')}</td>
+                <td className="p-2 text-center">{part('compression')}</td>
+                <td className="p-2 text-right">{p.liquidity?.detail ?? 'N/A'}</td>
+                <td className="p-2 text-center">{e.breakoutStatus}</td>
+              </tr>;
+            })}
+            {eupRows.length === 0 && <tr><td colSpan={10} className="p-4 text-center text-gray-500">No EUP candidates match the current filter. Wait for the scanner to complete its symbol analysis or choose All EUP candidates.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[10px] leading-4 text-gray-500">Research limitations: futures positioning (Open Interest, funding and taker flow) is not included in this first implementation. Market capitalization, circulating supply, FDV and token unlocks are not available from this futures-only data source. A high score does not imply a 1,000% or 4,500% return.</p>
+    </section>
+
+<section className="mt-6 border border-purple-700/60 rounded-lg p-3 bg-gray-900/60">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-lg font-bold text-purple-300">4H Support / Resistance — Strict 15M Rejection Detector</h2>
