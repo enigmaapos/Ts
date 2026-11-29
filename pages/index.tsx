@@ -2650,21 +2650,17 @@ const signalCounts = useMemo(() => {
     setScannerProgress({ completed: 0, total: 0 });
     setNextScanAt(null);
 
-    // Binance-safe high-throughput scanner:
-    // - 15 symbols are analysed per scan cycle.
-    // - Only 3 symbols run concurrently to offset additional timeframe kline requests.
-    // - 1M candles are cached for 5 minutes because monthly analysis uses completed months.
-    // - Waves are spaced instead of using setInterval, so slow scans never overlap.
-    // - 429/418 responses honour Retry-After and use exponential backoff.
-    // - Binance's returned 1-minute request-weight header is monitored.
-    const BATCH_SIZE = 15;
-    const MAX_CONCURRENT = 3;
-    const WAVE_DELAY_MS = 1000;
+    // Progressive full-universe scanner:
+    // - Every active USDT perpetual is scanned during each pass (not just 15).
+    // - A bounded worker pool publishes each completed coin immediately.
+    // - Concurrency adapts to Binance's reported 1-minute request weight.
+    // - 1M candles remain cached for 5 minutes.
+    // - A single self-scheduling loop prevents overlapping scan passes.
+    // - 429/418 responses honour Retry-After and exponential backoff.
     const BETWEEN_CYCLE_DELAY_MS = 1500;
     const MAX_RETRIES = 3;
     const RATE_LIMIT_WEIGHT = 2400;
     const RATE_LIMIT_SOFT_CAP = 0.65;
-    let currentIndex = 0;
     let symbols: string[] = [];
     let lastUsedWeight1m = 0;
     let ratePauseUntil = 0;
@@ -4582,87 +4578,87 @@ latestRSI,
 
   setScannerStatus('scanning');
   setNextScanAt(null);
+  setScannerProgress({ completed: 0, total: symbols.length });
 
   // Funding changes less frequently than candle prices. Refresh the all-symbol
-  // snapshot every five minutes instead of downloading it for every batch.
+  // snapshot every five minutes instead of downloading it for every coin.
   if (Date.now() - lastFundingRefreshAt >= FUNDING_REFRESH_INTERVAL_MS) {
-  try {
-    const premiumIndex = await safeFetchJson<any[]>(
-      "https://fapi.binance.com/fapi/v1/premiumIndex",
-      "all-symbol funding rates"
-    );
-    const nextFundingRates: Record<string, number> = {};
-    for (const item of premiumIndex) {
-      const rate = Number(item?.lastFundingRate);
-      if (typeof item?.symbol === 'string' && Number.isFinite(rate)) {
-        nextFundingRates[item.symbol] = rate;
+    try {
+      const premiumIndex = await safeFetchJson<any[]>(
+        "https://fapi.binance.com/fapi/v1/premiumIndex",
+        "all-symbol funding rates"
+      );
+      const nextFundingRates: Record<string, number> = {};
+      for (const item of premiumIndex) {
+        const rate = Number(item?.lastFundingRate);
+        if (typeof item?.symbol === 'string' && Number.isFinite(rate)) {
+          nextFundingRates[item.symbol] = rate;
+        }
+      }
+      if (isMounted) {
+        setFundingRates(nextFundingRates);
+        lastFundingRefreshAt = Date.now();
+      }
+    } catch (fundingError: any) {
+      // Funding is supplemental; retain the last successful snapshot on failure.
+      console.warn("Funding-rate refresh failed; retaining last successful snapshot:", fundingError?.message || fundingError);
+    }
+  }
+
+  // Select a safe worker count from the latest Binance request-weight reading.
+  // Each worker handles one symbol at a time; all its timeframe requests remain
+  // governed by safeFetchJson and the shared 429/418 backoff.
+  const usageRatio = lastUsedWeight1m / RATE_LIMIT_WEIGHT;
+  const workerCount = usageRatio >= 0.90 ? 1 : usageRatio >= 0.80 ? 2 : usageRatio >= RATE_LIMIT_SOFT_CAP ? 4 : 6;
+  let nextSymbolIndex = 0;
+  let completedCount = 0;
+
+  const worker = async () => {
+    while (isMounted) {
+      const index = nextSymbolIndex++;
+      if (index >= symbols.length) return;
+      const symbol = symbols[index];
+
+      try {
+        const result = await fetchAndAnalyze(symbol, timeframe);
+        if (result && isMounted) {
+          const updatedAt = Date.now();
+          setLastUpdatedMap(prev => ({ ...prev, [result.symbol]: updatedAt }));
+          // Publish each coin as soon as its analysis finishes. Do not wait for
+          // the rest of the universe or for a batch boundary.
+          setSignals(prev => {
+            const existingIndex = prev.findIndex(item => item.symbol === result.symbol);
+            if (existingIndex === -1) return [...prev, result];
+            const next = [...prev];
+            next[existingIndex] = result;
+            return next;
+          });
+        }
+      } catch (err: any) {
+        if (err?.message === 'Scanner stopped') return;
+        console.warn(`Error on ${symbol}:`, err?.message || err);
+      } finally {
+        if (isMounted) {
+          completedCount++;
+          setScannerProgress({ completed: completedCount, total: symbols.length });
+
+          // Re-check request weight after every symbol. Workers slow themselves
+          // down as Binance usage rises instead of continuing at full speed.
+          const liveUsageRatio = lastUsedWeight1m / RATE_LIMIT_WEIGHT;
+          const workerPause = liveUsageRatio >= 0.90 ? 5000
+            : liveUsageRatio >= 0.80 ? 2500
+            : liveUsageRatio >= RATE_LIMIT_SOFT_CAP ? 1200
+            : 0;
+          if (workerPause > 0) await delay(workerPause);
+        }
       }
     }
-    if (isMounted) {
-      setFundingRates(nextFundingRates);
-      lastFundingRefreshAt = Date.now();
-    }
-  } catch (fundingError: any) {
-    // Funding is supplemental; retain the last successful snapshot on failure.
-    console.warn("Funding-rate refresh failed; retaining last successful snapshot:", fundingError?.message || fundingError);
-  }
-  }
+  };
 
-  const batch = symbols.slice(currentIndex, currentIndex + BATCH_SIZE);
-  currentIndex += batch.length;
-  if (currentIndex >= symbols.length) currentIndex = 0;
-
-  const results: any[] = [];
-
-  // Process a maximum of 3 symbols concurrently. Each symbol's candle and
-  // ticker requests run together; adaptive backoff still protects Binance.
-  for (let offset = 0; offset < batch.length && isMounted; offset += MAX_CONCURRENT) {
-    const wave = batch.slice(offset, offset + MAX_CONCURRENT);
-
-    const waveResults = await Promise.all(
-      wave.map(async (symbol) => {
-        try {
-          return await fetchAndAnalyze(symbol, timeframe);
-        } catch (err: any) {
-          if (err?.message === 'Scanner stopped') return null;
-          console.warn(`Error on ${symbol}:`, err?.message || err);
-          return null;
-        }
-      })
-    );
-
-    for (const result of waveResults) {
-      if (result) results.push(result);
-    }
-
-    if (!isMounted || offset + MAX_CONCURRENT >= batch.length) break;
-
-    const usageRatio = lastUsedWeight1m / RATE_LIMIT_WEIGHT;
-    const adaptiveDelay =
-      usageRatio >= 0.90 ? 5000 :
-      usageRatio >= 0.80 ? 2500 :
-      usageRatio >= RATE_LIMIT_SOFT_CAP ? 1200 :
-      WAVE_DELAY_MS;
-
-    await delay(adaptiveDelay);
-  }
-
-  if (isMounted && results.length > 0) {
-    const updatedAt = Date.now();
-    const updatedMap: { [symbol: string]: number } = {};
-    for (const result of results) updatedMap[result.symbol] = updatedAt;
-
-    // Keep state updates independent; never call one state setter inside another
-    // setter's updater. React can batch these updates into a single render.
-    setLastUpdatedMap(prev => ({ ...prev, ...updatedMap }));
-    setSignals(prev => {
-      const bySymbol = new Map<string, any>(prev.map(item => [item.symbol, item]));
-      for (const result of results) bySymbol.set(result.symbol, result);
-      return Array.from(bySymbol.values());
-    });
-  }
+  await Promise.all(
+    Array.from({ length: Math.min(workerCount, symbols.length) }, () => worker())
+  );
 };
-
   // A self-scheduling loop deliberately replaces setInterval. setInterval can
   // start a second scan while the previous scan is still running, causing
   // accidental Binance 429 bursts.
