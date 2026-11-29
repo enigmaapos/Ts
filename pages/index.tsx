@@ -62,6 +62,65 @@ function isEMA14InsideRange(ema14Arr: number[], ema70Arr: number[], ema200Arr: n
   return results;
 }
 
+function detectClosedDailyReversal(candles: Candle[]) {
+  const completed = candles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= Date.now());
+  if (completed.length < 205) return { available: false, pattern: 'INSUFFICIENT 1D DATA', direction: 'NONE', score: null, status: 'NO DATA', candleTime: null, close: null, rsi14: null, ema14: null, ema50: null, ema200: null, volumeRatio: null, wickRatio: null, reason: 'Need at least 205 completed daily candles for EMA200 context.' };
+  const c = completed[completed.length - 1];
+  const prev = completed[completed.length - 2];
+  const prev2 = completed[completed.length - 3];
+  const body = Math.abs(c.close - c.open);
+  const range = Math.max(c.high - c.low, Number.EPSILON);
+  const upper = c.high - Math.max(c.open, c.close);
+  const lower = Math.min(c.open, c.close) - c.low;
+  const bullish = c.close > c.open;
+  const bearish = c.close < c.open;
+  const prevBody = Math.abs(prev.close - prev.open);
+  const prev2Body = Math.abs(prev2.close - prev2.open);
+  const midpointPrev = (prev.open + prev.close) / 2;
+  const smallBody = body / range <= 0.10;
+  const hammer = lower >= Math.max(body * 2, range * 0.45) && upper <= range * 0.25 && body / range <= 0.38;
+  const shootingStar = upper >= Math.max(body * 2, range * 0.45) && lower <= range * 0.25 && body / range <= 0.38;
+  const bullishEngulfing = bullish && prev.close < prev.open && c.open <= prev.close && c.close >= prev.open && body > prevBody;
+  const bearishEngulfing = bearish && prev.close > prev.open && c.open >= prev.close && c.close <= prev.open && body > prevBody;
+  const morningStar = prev2.close < prev2.open && prev2Body / Math.max(prev2.high-prev2.low, Number.EPSILON) > 0.45 && prevBody / Math.max(prev.high-prev.low, Number.EPSILON) < 0.35 && bullish && c.close > (prev2.open + prev2.close) / 2;
+  const eveningStar = prev2.close > prev2.open && prev2Body / Math.max(prev2.high-prev2.low, Number.EPSILON) > 0.45 && prevBody / Math.max(prev.high-prev.low, Number.EPSILON) < 0.35 && bearish && c.close < (prev2.open + prev2.close) / 2;
+  const piercing = bullish && prev.close < prev.open && c.open < prev.low && c.close > midpointPrev && c.close < prev.open;
+  const darkCloud = bearish && prev.close > prev.open && c.open > prev.high && c.close < midpointPrev && c.close > prev.open;
+  const bullishHarami = bullish && prev.close < prev.open && c.open > prev.close && c.close < prev.open && body < prevBody * 0.65;
+  const bearishHarami = bearish && prev.close > prev.open && c.open < prev.close && c.close > prev.open && body < prevBody * 0.65;
+  const bullishDoji = smallBody && lower > upper * 1.5;
+  const bearishDoji = smallBody && upper > lower * 1.5;
+  const patterns: Array<{name:string; direction:'BULLISH'|'BEARISH'; points:number}> = [];
+  if (bullishEngulfing) patterns.push({name:'Bullish Engulfing',direction:'BULLISH',points:3});
+  if (hammer) patterns.push({name:'Hammer',direction:'BULLISH',points:2});
+  if (morningStar) patterns.push({name:'Morning Star',direction:'BULLISH',points:3});
+  if (piercing) patterns.push({name:'Piercing Line',direction:'BULLISH',points:2});
+  if (bullishHarami) patterns.push({name:'Bullish Harami',direction:'BULLISH',points:1});
+  if (bullishDoji) patterns.push({name:'Dragonfly-like Doji',direction:'BULLISH',points:1});
+  if (bearishEngulfing) patterns.push({name:'Bearish Engulfing',direction:'BEARISH',points:3});
+  if (shootingStar) patterns.push({name:'Shooting Star',direction:'BEARISH',points:2});
+  if (eveningStar) patterns.push({name:'Evening Star',direction:'BEARISH',points:3});
+  if (darkCloud) patterns.push({name:'Dark Cloud Cover',direction:'BEARISH',points:2});
+  if (bearishHarami) patterns.push({name:'Bearish Harami',direction:'BEARISH',points:1});
+  if (bearishDoji) patterns.push({name:'Gravestone-like Doji',direction:'BEARISH',points:1});
+  const closes = completed.map(x=>x.close);
+  const ema14s = calculateEMA(closes,14), ema50s = calculateEMA(closes,50), ema200s = calculateEMA(closes,200);
+  const rsi = calculateRSI(closes,14);
+  const avgVol = completed.slice(-21,-1).reduce((a,x)=>a+x.volume,0)/20;
+  const volumeRatio = avgVol > 0 ? c.volume/avgVol : null;
+  const ema14 = ema14s.at(-1) ?? null, ema50 = ema50s.at(-1) ?? null, ema200 = ema200s.at(-1) ?? null;
+  const rsi14 = rsi.at(-1) ?? null;
+  const wickRatio = (upper+lower)/range;
+  if (!patterns.length) return { available:true, pattern:'NO REVERSAL PATTERN', direction:'NONE', score:0, status:'NO PATTERN', candleTime:c.closeTime, close:c.close, rsi14, ema14, ema50, ema200, volumeRatio, wickRatio, reason:'Latest completed 1D candle did not match the configured reversal patterns.' };
+  const directions = new Set(patterns.map(x=>x.direction));
+  const direction = directions.size > 1 ? 'MIXED' : patterns[0].direction;
+  const patternPoints = Math.max(...patterns.map(x=>x.points));
+  const trendSupport = direction === 'BULLISH' ? (c.close > ema14 ? 1 : 0) + (rsi14 !== null && rsi14 > 50 ? 1 : 0) : direction === 'BEARISH' ? (c.close < ema14 ? 1 : 0) + (rsi14 !== null && rsi14 < 50 ? 1 : 0) : 0;
+  const volumeSupport = volumeRatio !== null && volumeRatio >= 1.2 ? 1 : 0;
+  const score = Math.min(100, 35 + patternPoints * 12 + trendSupport * 8 + volumeSupport * 7);
+  return { available:true, pattern:patterns.map(x=>x.name).join(' + '), direction, score, status:direction==='MIXED'?'CONFLICTING PATTERNS':score>=75?'STRONG PATTERN':score>=55?'PATTERN + SUPPORT':'EARLY PATTERN', candleTime:c.closeTime, close:c.close, rsi14, ema14, ema50, ema200, volumeRatio, wickRatio, reason:'Pattern is based on the latest fully closed Binance 1D candle. Score measures pattern/context evidence, not probability of reversal.', aboveEma14:c.close>ema14, aboveEma50:c.close>ema50, aboveEma200:c.close>ema200 };
+}
+
 function calculateRSI(closes: number[], period = 3): number[] {
   if (!Array.isArray(closes) || closes.length <= period) return [];
 
@@ -1516,24 +1575,8 @@ const [confirmedReversalExpanded, setConfirmedReversalExpanded] = useState(true)
 const [srRejectionExpanded, setSrRejectionExpanded] = useState(true);
 const [srRejectionFilter, setSrRejectionFilter] = useState<'all' | 'confirmed' | 'breakout' | 'testing' | 'waiting'>('all');
 const [zoneTradeExpanded, setZoneTradeExpanded] = useState(true);
-const zoneTradeRows = useMemo(() => {
-  if (!zoneTradeExpanded) return [];
-  const query = searchTerm;
-  const rows = signals.filter((signal: any) => {
-    if (!signal.zoneTradePlan) return false;
-    if (query && !String(signal.symbol ?? '').toLowerCase().includes(query)) return false;
-    if (coinListView === 'favorites' && !favorites.has(signal.symbol)) return false;
-    if (coinListView === 'not-favorites' && favorites.has(signal.symbol)) return false;
-    return true;
-  });
-  const rank = (plan: any) => plan?.status === 'ENTRY TRIGGERED' ? 0 :
-    plan?.status === 'SETUP CONFIRMED' ? 1 : plan?.status === 'NO TRADE' ? 2 :
-    plan?.status === 'EXPIRED' ? 3 : 4;
-  return rows.sort((a: any, b: any) =>
-    rank(a.zoneTradePlan) - rank(b.zoneTradePlan) ||
-    String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''))
-  );
-}, [signals, zoneTradeExpanded, searchTerm, coinListView, favorites]);
+const [dailyReversalExpanded, setDailyReversalExpanded] = useState(true);
+const [dailyReversalFilter, setDailyReversalFilter] = useState<'all' | 'bullish' | 'bearish'>('all');
 const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 'negative' | 'neutral'>('all');
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
@@ -1755,32 +1798,92 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 ]);
 
 // One uniform sorting pipeline: FILTER FIRST, then SORT. Never mutate React state.
-const filteredAndSortedSignals = useMemo(() => [...filteredSignals].sort((a, b) => {
-  const aValue = getSortValue(a, sortField);
-  const bValue = getSortValue(b, sortField);
-  const aMissing = aValue === null || aValue === undefined || (typeof aValue === 'number' && !Number.isFinite(aValue));
-  const bMissing = bValue === null || bValue === undefined || (typeof bValue === 'number' && !Number.isFinite(bValue));
+// Cache each row's active sort value once, then sort the decorated rows.
+// This avoids repeatedly recalculating derived values (notably RSI pump/dump
+// strength and funding-rate lookups) inside the O(n log n) comparator.
+const filteredAndSortedSignals = useMemo(() => {
+  const decorated = filteredSignals.map((signal: any, index: number) => ({
+    signal,
+    value: getSortValue(signal, sortField),
+    index,
+  }));
+  decorated.sort((a, b) => {
+    const aMissing = a.value === null || a.value === undefined ||
+      (typeof a.value === 'number' && !Number.isFinite(a.value));
+    const bMissing = b.value === null || b.value === undefined ||
+      (typeof b.value === 'number' && !Number.isFinite(b.value));
+    if (aMissing && bMissing) {
+      return String(a.signal.symbol ?? '').localeCompare(String(b.signal.symbol ?? ''));
+    }
+    if (aMissing) return 1;
+    if (bMissing) return -1;
 
-  if (aMissing && bMissing) return String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''));
-  if (aMissing) return 1;
-  if (bMissing) return -1;
+    let result = typeof a.value === 'number' && typeof b.value === 'number'
+      ? a.value - b.value
+      : String(a.value).localeCompare(String(b.value), undefined, { numeric: true, sensitivity: 'base' });
+    if (result === 0) {
+      result = String(a.signal.symbol ?? '').localeCompare(String(b.signal.symbol ?? ''));
+    }
+    if (result === 0) result = a.index - b.index;
+    return sortOrder === 'asc' ? result : -result;
+  });
+  return decorated.map(item => item.signal);
+}, [filteredSignals, sortField, sortOrder]);
 
-  let result = 0;
-  if (typeof aValue === 'number' && typeof bValue === 'number') {
-    result = aValue - bValue;
-  } else {
-    result = String(aValue).localeCompare(String(bValue), undefined, { numeric: true, sensitivity: 'base' });
-  }
+// Table 1 is the master view for every table. Build its symbol rank once so
+// Tables 2–6 can inherit the exact same order with a cheap O(n log n) rank sort,
+// rather than recalculating the active sort value for every secondary table.
+const masterOrderIndex = useMemo(() => {
+  const index = new Map<string, number>();
+  filteredAndSortedSignals.forEach((signal: any, position: number) => {
+    if (signal?.symbol) index.set(signal.symbol, position);
+  });
+  return index;
+}, [filteredAndSortedSignals]);
 
-  if (result === 0) result = String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''));
-  return sortOrder === 'asc' ? result : -result;
-}), [filteredSignals, sortField, sortOrder]);
+const masterVisibleSymbolSet = useMemo(
+  () => new Set(masterOrderIndex.keys()),
+  [masterOrderIndex]
+);
+
+const sortByMasterOrder = (rows: any[]) => [...rows].sort((a: any, b: any) => {
+  const aRank = masterOrderIndex.get(a?.symbol) ?? Number.MAX_SAFE_INTEGER;
+  const bRank = masterOrderIndex.get(b?.symbol) ?? Number.MAX_SAFE_INTEGER;
+  if (aRank !== bRank) return aRank - bRank;
+  return String(a?.symbol ?? '').localeCompare(String(b?.symbol ?? ''));
+});
+
+const dailyReversalRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) => {
+  if (!masterVisibleSymbolSet.has(s.symbol)) return false;
+  const d = s.dailyReversal;
+  if (!d?.available || d.direction === 'NONE') return false;
+  if (dailyReversalFilter === 'bullish' && d.direction !== 'BULLISH') return false;
+  if (dailyReversalFilter === 'bearish' && d.direction !== 'BEARISH') return false;
+  if (searchTerm && !String(s.symbol ?? '').toLowerCase().includes(searchTerm)) return false;
+  if (coinListView === 'favorites' && !favorites.has(s.symbol)) return false;
+  if (coinListView === 'not-favorites' && favorites.has(s.symbol)) return false;
+  return true;
+})), [signals, dailyReversalFilter, searchTerm, coinListView, favorites, masterVisibleSymbolSet, sortField, sortOrder]);
+const zoneTradeRows = useMemo(() => {
+  if (!zoneTradeExpanded) return [];
+  const query = searchTerm;
+  const rows = signals.filter((signal: any) => {
+    if (!masterVisibleSymbolSet.has(signal.symbol)) return false;
+    if (!signal.zoneTradePlan) return false;
+    if (query && !String(signal.symbol ?? '').toLowerCase().includes(query)) return false;
+    if (coinListView === 'favorites' && !favorites.has(signal.symbol)) return false;
+    if (coinListView === 'not-favorites' && favorites.has(signal.symbol)) return false;
+    return true;
+  });
+  return sortByMasterOrder(rows);
+}, [signals, zoneTradeExpanded, searchTerm, coinListView, favorites, masterVisibleSymbolSet, sortField, sortOrder]);
 
 // Dedicated reversal tables are sourced from the complete analyzed signal set,
-// so the main scanner's filters and pagination cannot hide their results.
+// then constrained by Table 1's master filters and sort order.
 const possibleReversalTableSignals = useMemo(() => {
   if (!possibleReversalExpanded) return [];
-  return signals
+  const rows = signals
+  .filter((s) => masterVisibleSymbolSet.has(s.symbol))
   .filter((s) => {
     const signal = s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal;
     return signal === 'BUY' || signal === 'SELL';
@@ -1789,23 +1892,15 @@ const possibleReversalTableSignals = useMemo(() => {
     s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === possibleReversalTableFilter.toUpperCase())
   .filter((s) => !searchTerm || String(s.symbol ?? '').toLowerCase().includes(searchTerm))
   .filter((s) => coinListView === 'all' ||
-    (coinListView === 'favorites' ? favorites.has(s.symbol) : !favorites.has(s.symbol)))
-  .sort((a, b) => {
-    const av = Number(a.priceChangePercent), bv = Number(b.priceChangePercent);
-    const am = a.priceChangePercent == null || !Number.isFinite(av), bm = b.priceChangePercent == null || !Number.isFinite(bv);
-    if (am && bm) return String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''));
-    if (am) return 1;
-    if (bm) return -1;
-    const diff = av - bv;
-    return diff === 0 ? String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''))
-      : possibleReversalSortOrder === 'asc' ? diff : -diff;
-  });
-}, [signals, possibleReversalTableFilter, possibleReversalSortOrder, possibleReversalExpanded,
-    searchTerm, coinListView, favorites]);
+    (coinListView === 'favorites' ? favorites.has(s.symbol) : !favorites.has(s.symbol)));
+  return sortByMasterOrder(rows);
+}, [signals, possibleReversalTableFilter, possibleReversalExpanded,
+    searchTerm, coinListView, favorites, masterVisibleSymbolSet, sortField, sortOrder]);
 
 const confirmedReversalTableSignals = useMemo(() => {
   if (!confirmedReversalExpanded) return [];
-  return signals
+  const rows = signals
+  .filter((s) => masterVisibleSymbolSet.has(s.symbol))
   .filter((s) => {
     const signal = s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal;
     return signal === 'BUY' || signal === 'SELL';
@@ -1814,19 +1909,10 @@ const confirmedReversalTableSignals = useMemo(() => {
     s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal === confirmedReversalTableFilter.toUpperCase())
   .filter((s) => !searchTerm || String(s.symbol ?? '').toLowerCase().includes(searchTerm))
   .filter((s) => coinListView === 'all' ||
-    (coinListView === 'favorites' ? favorites.has(s.symbol) : !favorites.has(s.symbol)))
-  .sort((a, b) => {
-    const av = Number(a.priceChangePercent), bv = Number(b.priceChangePercent);
-    const am = a.priceChangePercent == null || !Number.isFinite(av), bm = b.priceChangePercent == null || !Number.isFinite(bv);
-    if (am && bm) return String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''));
-    if (am) return 1;
-    if (bm) return -1;
-    const diff = av - bv;
-    return diff === 0 ? String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''))
-      : confirmedReversalSortOrder === 'asc' ? diff : -diff;
-  });
-}, [signals, confirmedReversalTableFilter, confirmedReversalSortOrder, confirmedReversalExpanded,
-    searchTerm, coinListView, favorites]);
+    (coinListView === 'favorites' ? favorites.has(s.symbol) : !favorites.has(s.symbol)));
+  return sortByMasterOrder(rows);
+}, [signals, confirmedReversalTableFilter, confirmedReversalExpanded,
+    searchTerm, coinListView, favorites, masterVisibleSymbolSet, sortField, sortOrder]);
 
 
 // Render only one page of results. The scanner still analyzes every eligible
@@ -2814,6 +2900,9 @@ const availableAlignmentCount = alignmentTimeframes.filter(tf => multiTimeframeA
 const alignedTimeframeCount = alignmentTimeframes.filter(tf => multiTimeframeAlignment[tf]?.aligned === true).length;
 const overallMultiTimeframeAlignment = availableAlignmentCount
   ? `${alignedTimeframeCount}/5 ALIGNED (${availableAlignmentCount}/5 DATA)` : 'N/A';
+
+const dailyLoaded = loadedTimeframes.find(x => x.tf === '1d');
+const dailyReversal = dailyLoaded && !dailyLoaded.error ? detectClosedDailyReversal(dailyLoaded.tfCandles) : { available:false, pattern:'1D DATA UNAVAILABLE', direction:'NONE', score:null, status:'NO DATA', candleTime:null, close:null, rsi14:null, ema14:null, ema50:null, ema200:null, volumeRatio:null, wickRatio:null, reason:dailyLoaded?.error ?? 'Daily candles unavailable' };
 
 // === 1D TWO PREVIOUS RED CLOSES ===
 // Only the two most recent COMPLETED Binance 1D candles are evaluated.
@@ -3856,6 +3945,7 @@ mainTrend,
   fifteenMinuteTrendline,
   fifteenMinuteReversal,
   zoneTradePlan,
+  dailyReversal,
   overallMultiTimeframeAlignment,
   breakout,
   bullishBreakout,
@@ -5043,7 +5133,7 @@ latestRSI,
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-lg font-bold text-yellow-300">Possible Reversal Table — 15m</h2>
-          <p className="text-xs text-gray-400">Early warning signals from the current Philippine 08:00–08:00 session. Independent of the main scanner filters.</p>
+          <p className="text-xs text-gray-400">Early warning signals from the current Philippine 08:00–08:00 session. Follows Table 1 master filters and sort order; BUY/SELL narrows this table further.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setPossibleReversalExpanded(v => !v)}
@@ -5054,19 +5144,19 @@ latestRSI,
           <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setPossibleReversalTableFilter(v => v === 'buy' ? 'all' : 'buy')}
             className={`px-3 py-1.5 rounded border font-semibold ${possibleReversalTableFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700'}`}>
-            BUY ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'BUY').length})
+            BUY ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'BUY').length})
           </button>
           <button type="button" onClick={() => setPossibleReversalTableFilter(v => v === 'sell' ? 'all' : 'sell')}
             className={`px-3 py-1.5 rounded border font-semibold ${possibleReversalTableFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700'}`}>
-            SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'SELL').length})
+            SELL ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'SELL').length})
           </button>
           <button type="button" onClick={() => setPossibleReversalTableFilter('all')}
             className={`px-3 py-1.5 rounded border ${possibleReversalTableFilter === 'all' ? 'bg-gray-700 text-white border-gray-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>All</button>
           <span className="self-center text-xs text-gray-400 ml-2">24H:</span>
-          <button type="button" onClick={() => setPossibleReversalSortOrder('desc')}
-            className={`px-3 py-1.5 rounded border ${possibleReversalSortOrder === 'desc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>DESC ↓</button>
-          <button type="button" onClick={() => setPossibleReversalSortOrder('asc')}
-            className={`px-3 py-1.5 rounded border ${possibleReversalSortOrder === 'asc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>ASC ↑</button>
+          <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
+            className={`px-3 py-1.5 rounded border ${sortOrder === 'desc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>DESC ↓</button>
+          <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
+            className={`px-3 py-1.5 rounded border ${sortOrder === 'asc' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>ASC ↑</button>
           </div>
         </div>
       </div>{possibleReversalExpanded && <>
@@ -5119,7 +5209,7 @@ latestRSI,
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-lg font-bold text-blue-300">Continuation Confirmed Table — 15m</h2>
-          <p className="text-xs text-gray-400">Confirmed using the latest completed 15m candle, all five EMAs, and RSI14. Independent of the main scanner and Possible Reversal table.</p>
+          <p className="text-xs text-gray-400">Confirmed using the latest completed 15m candle, all five EMAs, and RSI14. Follows Table 1 master filters and sort order; BUY/SELL narrows this table further.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setConfirmedReversalExpanded(v => !v)}
@@ -5130,19 +5220,19 @@ latestRSI,
           <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setConfirmedReversalTableFilter(v => v === 'buy' ? 'all' : 'buy')}
             className={`px-3 py-1.5 rounded border font-semibold ${confirmedReversalTableFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700'}`}>
-            BUY ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal === 'BUY').length})
+            BUY ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal === 'BUY').length})
           </button>
           <button type="button" onClick={() => setConfirmedReversalTableFilter(v => v === 'sell' ? 'all' : 'sell')}
             className={`px-3 py-1.5 rounded border font-semibold ${confirmedReversalTableFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700'}`}>
-            SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal === 'SELL').length})
+            SELL ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal === 'SELL').length})
           </button>
           <button type="button" onClick={() => setConfirmedReversalTableFilter('all')}
             className={`px-3 py-1.5 rounded border ${confirmedReversalTableFilter === 'all' ? 'bg-gray-700 text-white border-gray-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>All</button>
           <span className="self-center text-xs text-gray-400 ml-2">24H:</span>
-          <button type="button" onClick={() => setConfirmedReversalSortOrder('desc')}
-            className={`px-3 py-1.5 rounded border ${confirmedReversalSortOrder === 'desc' ? 'bg-blue-700 text-white border-blue-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>DESC ↓</button>
-          <button type="button" onClick={() => setConfirmedReversalSortOrder('asc')}
-            className={`px-3 py-1.5 rounded border ${confirmedReversalSortOrder === 'asc' ? 'bg-blue-700 text-white border-blue-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>ASC ↑</button>
+          <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
+            className={`px-3 py-1.5 rounded border ${sortOrder === 'desc' ? 'bg-blue-700 text-white border-blue-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>DESC ↓</button>
+          <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
+            className={`px-3 py-1.5 rounded border ${sortOrder === 'asc' ? 'bg-blue-700 text-white border-blue-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>ASC ↑</button>
           </div>
         </div>
       </div>{confirmedReversalExpanded && <>
@@ -5221,7 +5311,8 @@ latestRSI,
               <th className="p-2">Wick / Range</th><th className="p-2">15M Volume / Avg</th><th className="p-2">Strength</th><th className="p-2">15M Candle Time</th><th className="p-2">Reason</th>
             </tr></thead>
             <tbody>
-              {signals.filter(s => {
+              {sortByMasterOrder(signals.filter(s => {
+                if (!masterVisibleSymbolSet.has(s.symbol)) return false;
                 const symbolMatches = !search.trim() || String(s.symbol ?? '').toLowerCase().includes(search.trim().toLowerCase());
                 const isFavorite = favorites.has(s.symbol);
                 const favoriteMatches = coinListView === 'all' ||
@@ -5233,7 +5324,7 @@ latestRSI,
                 if (srRejectionFilter === 'testing') return status === 'TESTING' || status === 'REJECTION FORMING';
                 if (srRejectionFilter === 'waiting') return status === 'WAITING FOR TEST';
                 return true;
-              }).map(s => {
+              })).map(s => {
                 const sr = s.fourHourSupportResistance ?? {};
                 const r = s.strict15MRejection ?? {};
                 const fmtZone = (z: any) => z && Number.isFinite(z.low) && Number.isFinite(z.high) ? `${Number(z.low).toPrecision(7)} – ${Number(z.high).toPrecision(7)}` : 'N/A';
@@ -5403,6 +5494,52 @@ latestRSI,
                   </tr>;
                 })}
               {zoneTradeRows.length === 0 && <tr><td colSpan={12} className="p-4 text-center text-gray-500">No matching symbols have a calculated Table 5 plan. Check the search/favorite filter or wait for a qualifying completed 15M setup.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </>}
+    </section>
+
+    {/* Table 6 — closed 1D reversal candle scanner */}
+    <section className="mt-6 border border-cyan-700/60 rounded-lg p-3 bg-gray-900/60">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-lg font-bold text-cyan-300">Table 6 — 1D Closed Reversal Candles</h2>
+          <p className="text-xs text-gray-400">Detects reversal patterns only on the latest fully closed Binance daily candle. Uses 1D RSI(14), EMA14/50/200, volume and wick context. Pattern evidence is not a confirmed trade signal.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={dailyReversalFilter} onChange={e => setDailyReversalFilter(e.target.value as any)} className="px-2 py-1.5 rounded border border-gray-700 bg-gray-800 text-xs text-gray-200">
+            <option value="all">All directions</option><option value="bullish">Bullish only</option><option value="bearish">Bearish only</option>
+          </select>
+          <button type="button" onClick={() => setDailyReversalExpanded(v => !v)} aria-expanded={dailyReversalExpanded} className="px-3 py-1.5 rounded border border-cyan-700 bg-gray-800 text-cyan-300 hover:bg-gray-700">{dailyReversalExpanded ? 'Hide Table ▲' : 'Show Table ▼'}</button>
+        </div>
+      </div>
+      {dailyReversalExpanded && <>
+        <div className="flex flex-wrap gap-3 text-xs mb-2">
+          <span className="text-green-300">Bullish: {dailyReversalRows.filter((s:any)=>s.dailyReversal.direction==='BULLISH').length}</span>
+          <span className="text-red-300">Bearish: {dailyReversalRows.filter((s:any)=>s.dailyReversal.direction==='BEARISH').length}</span>
+          <span className="text-yellow-300">Mixed: {dailyReversalRows.filter((s:any)=>s.dailyReversal.direction==='MIXED').length}</span>
+        </div>
+        <div className="overflow-auto max-h-[55vh]">
+          <table className="w-full min-w-[1500px] text-xs border-collapse">
+            <thead className="sticky top-0 bg-gray-800 text-cyan-300"><tr>
+              <th className="p-2 text-left">Symbol</th><th className="p-2">1D Closed Pattern</th><th className="p-2">Direction</th><th className="p-2">Score / Status</th><th className="p-2">1D RSI(14)</th><th className="p-2">EMA14 / 50 / 200</th><th className="p-2">Volume</th><th className="p-2">Wick / Range</th><th className="p-2">4H Context</th><th className="p-2">15M Execution</th><th className="p-2">Daily Candle Close (PH)</th>
+            </tr></thead>
+            <tbody>
+              {dailyReversalRows.map((s:any) => { const d=s.dailyReversal; const mtf=s.multiTimeframeAlignment??{}; const four=mtf['4h']??{}; const fifteen=mtf['15m']??{}; const bull=d.direction==='BULLISH'; return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
+                <td className="p-2 font-semibold whitespace-nowrap"><button type="button" onClick={()=>toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol)?'text-yellow-300':'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol)?'★':'☆'}</button>{s.symbol}</td>
+                <td className="p-2 text-center font-semibold whitespace-normal">{d.pattern}</td>
+                <td className={`p-2 text-center font-bold ${bull?'text-green-300':d.direction==='BEARISH'?'text-red-300':'text-yellow-300'}`}>{d.direction}</td>
+                <td className="p-2 text-center"><div className="font-bold">{d.score ?? '—'}/100</div><div className="text-gray-400">{d.status}</div></td>
+                <td className="p-2 text-right">{Number.isFinite(d.rsi14)?d.rsi14.toFixed(1):'—'}</td>
+                <td className="p-2 text-right whitespace-nowrap"><div>{d.aboveEma14?'Above':'Below'} EMA14</div><div>{d.aboveEma50?'Above':'Below'} EMA50 · {d.aboveEma200?'Above':'Below'} EMA200</div></td>
+                <td className="p-2 text-right">{Number.isFinite(d.volumeRatio)?`${d.volumeRatio.toFixed(2)}×`:'—'}</td>
+                <td className="p-2 text-right">{Number.isFinite(d.wickRatio)?`${(d.wickRatio*100).toFixed(1)}%`:'—'}</td>
+                <td className="p-2 text-center">{four.mainTrend ?? four.trend ?? (four.aligned===true?'ALIGNED':four.aligned===false?'NOT ALIGNED':'N/A')}<div className="text-gray-500">RSI {Number.isFinite(four.rsi14)?Number(four.rsi14).toFixed(1):'—'}</div></td>
+                <td className="p-2 text-center">{fifteen.mainTrend ?? fifteen.trend ?? (fifteen.aligned===true?'ALIGNED':fifteen.aligned===false?'NOT ALIGNED':'N/A')}<div className="text-gray-500">Execution confirmation required</div></td>
+                <td className="p-2 text-center whitespace-nowrap">{formatSignalExtremeTime(d.candleTime)}</td>
+              </tr>; })}
+              {dailyReversalRows.length===0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No matching closed 1D reversal patterns in the scanned symbols. The current/forming daily candle is excluded.</td></tr>}
             </tbody>
           </table>
         </div>
