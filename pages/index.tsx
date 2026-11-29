@@ -1859,6 +1859,9 @@ const trendFilterMatches = (s: any, key: string, selectedTimeframe: string): boo
   if (key === 'bearishDivergence') return s.multiTimeframeAlignment?.[selectedTimeframe]?.bearishDivergence?.divergence === true;
   if (key === 'bullishMainTrend') return s.mainTrend?.trend === 'bullish';
   if (key === 'bearishMainTrend') return s.mainTrend?.trend === 'bearish';
+  // No breakout means both breakout checks explicitly returned false.
+  // Null/undefined values are unavailable data, not a confirmed no-breakout state.
+  if (key === 'noBreakout') return s.bullishBreakout === false && s.bearishBreakout === false;
 
   const field = trendKeyToBooleanField[key];
   if (!field) return false;
@@ -2194,6 +2197,10 @@ const bearishBreakoutCount = filteredSignals.filter(
   (s) => s.bearishBreakout === true
 ).length;
 
+const noBreakoutCount = filteredSignals.filter(
+  (s) => s.bullishBreakout === false && s.bearishBreakout === false
+).length;
+
 const breakoutFailureCount = filteredSignals.filter(
   (s) => s.breakoutFailure === true
 ).length;
@@ -2302,6 +2309,7 @@ return {
   bearishDojiAfterBreakoutCount,
   bullishBreakoutCount,
   bearishBreakoutCount,
+  noBreakoutCount,
   breakoutFailureCount,
   testedPrevHighCount,
   testedPrevLowCount,
@@ -4596,6 +4604,12 @@ latestRSI,
         key: 'bearishBreakout',
         count: summaryCounts.bearishBreakoutCount,
         color: 'text-yellow-400',
+      },
+      {
+        label: 'No Breakout',
+        key: 'noBreakout',
+        count: summaryCounts.noBreakoutCount,
+        color: 'text-gray-300',
       },
     ].map(({ label, key, count, color }) => (
       <button
