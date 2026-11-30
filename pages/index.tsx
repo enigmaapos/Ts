@@ -1527,7 +1527,8 @@ function buildZoneTradePlan(
     entry: null as number | null, setupClose: null as number | null, triggerPrice: null as number | null,
     livePrice: Number.isFinite(currentPrice) ? Number(currentPrice) : null,
     stopLoss: null as number | null, targets: [] as any[], riskReward: [] as number[], qualityScore: null as number | null,
-    trendRegime: levels?.trendRegime ?? 'UNAVAILABLE', setupType: 'WAITING', strategy: 'WAITING',
+    trendRegime: levels?.trendRegime ?? 'UNAVAILABLE', emaRegime: levels?.emaRegime ?? 'UNAVAILABLE',
+    marketPhase: 'UNCLASSIFIED', marketContext: '4H TREND UNAVAILABLE', setupType: 'WAITING', strategy: 'WAITING',
     breakoutStatus: breakout?.status ?? 'UNAVAILABLE',
     breakoutZone: breakout?.level ? {
       side: breakout.zoneSide ?? breakout.level.zoneSide ?? (breakout.direction === 'BUY' ? 'RESISTANCE' : breakout.direction === 'SELL' ? 'SUPPORT' : '—'),
@@ -1603,13 +1604,28 @@ function buildZoneTradePlan(
   const tradeEligible = validRisk && targets.length >= 1 && Number.isFinite(firstTargetRR) && firstTargetRR >= 1.5 && scorePass && !breakoutConflict;
   const status = expired ? 'EXPIRED' : invalidatedBeforeTrigger && !triggered ? 'NO TRADE' : !tradeEligible ? 'NO TRADE' : pendingStatus;
   const setupType = countertrend ? 'COUNTERTREND' : trendAligned ? 'TREND ALIGNED' : 'MIXED / NEUTRAL';
+  // Classify the setup against the 4H regime; do not confuse a 15M countertrend signal
+  // with a confirmed 4H trend reversal.
+  const marketContext = trendRegime === 'BULLISH' || trendRegime === 'BEARISH'
+    ? `${trendRegime} 4H TREND`
+    : trendRegime === 'NEUTRAL' || levels.emaRegime === 'MIXED'
+      ? 'SIDEWAYS / MIXED 4H'
+      : '4H TREND UNAVAILABLE';
+  const marketPhase = trendAligned
+    ? 'PULLBACK → CONTINUATION SETUP'
+    : countertrend
+      ? 'COUNTERTREND / POSSIBLE REVERSAL'
+      : trendRegime === 'NEUTRAL' || levels.emaRegime === 'MIXED'
+        ? 'SIDEWAYS / NO CLEAR TREND'
+        : 'UNCLASSIFIED';
   const strategy = setup.sourceType;
   return {
     available: true, status, direction, entry, setupClose, triggerPrice, livePrice: Number.isFinite(live) ? live : null,
     triggerBuffer, stopLoss, risk, atr14: Number.isFinite(atr) ? atr : null, atrBuffer,
     stopDistancePercent: entry > 0 ? risk / entry * 100 : null, targets,
     riskReward: targets.map((target: any) => target.riskReward), qualityScore,
-    trendRegime, emaRegime: levels.emaRegime ?? 'UNAVAILABLE', setupType, strategy,
+    trendRegime, emaRegime: levels.emaRegime ?? 'UNAVAILABLE',
+    marketPhase, marketContext, setupType, strategy,
     breakoutStatus: breakout?.status ?? 'NO ACTIVE BREAKOUT',
     breakoutZone: breakout?.level ? {
       side: breakout.zoneSide ?? breakout.level.zoneSide ?? (breakout.direction === 'BUY' ? 'RESISTANCE' : breakout.direction === 'SELL' ? 'SUPPORT' : '—'),
@@ -6170,12 +6186,12 @@ latestRSI,
         </div>
       </div>
       {zoneTradeExpanded && <>
-        <p className="text-[11px] text-emerald-300 mb-2">On-demand trade-plan analysis is enabled. Results populate progressively during the next scanner cycle using the candle data already fetched by the main scanner.</p>
+        <p className="text-[11px] text-emerald-300 mb-2">On-demand trade-plan analysis is enabled. Results populate progressively during the next scanner cycle using the candle data already fetched by the main scanner. The 4H Market Context / Phase column separates the prevailing 4H trend from the 15M trade direction: an opposite-direction signal is a countertrend possibility, not proof that the 4H trend has reversed.</p>
         <p className="text-xs text-gray-500 mb-2">Signal guide: <strong>Resistance breakout</strong> = BUY continuation watch. <strong>Support breakdown</strong> = SELL continuation watch. <strong>Potential fake breakout/breakdown</strong> means live price has returned inside the crossed 4H zone; a completed 15M reclaim candle is still required. <strong>Confirmed resistance fakeout</strong> = SELL. <strong>Confirmed support breakdown failure</strong> = BUY. A wick alone does not confirm a breakout. Entry requires live price to cross the trigger. Pending setups expire after four 15M candles. TP1 must offer at least 1:1.5 R:R. Levels are analytical references, not guaranteed fills or returns.</p>
         <div className="overflow-auto max-h-[55vh]">
-          <table className="w-full min-w-[1740px] text-xs border-collapse">
+          <table className="w-full min-w-[1900px] text-xs border-collapse">
             <thead className="sticky top-0 bg-gray-800 text-emerald-300"><tr>
-              <th className="p-2 text-left">Symbol</th><th className="p-2">Direction</th><th className="p-2">15M Trendline / Zone Pressure</th><th className="p-2">15M Reversal Pattern</th><th className="p-2">4H Zone Break / Failure Stage</th><th className="p-2">15M Entry Trigger</th>
+              <th className="p-2 text-left">Symbol</th><th className="p-2">Trade Direction</th><th className="p-2">4H Market Context / Phase</th><th className="p-2">15M Trendline / Zone Pressure</th><th className="p-2">15M Reversal Pattern</th><th className="p-2">4H Zone Break / Failure Stage</th><th className="p-2">15M Entry Trigger</th>
               <th className="p-2">4H Stop-loss</th><th className="p-2">4H TP1</th><th className="p-2">4H TP2</th>
               <th className="p-2">4H TP3</th><th className="p-2">4H R:R</th><th className="p-2">Status</th>
             </tr></thead>
@@ -6209,6 +6225,15 @@ latestRSI,
                       </button>{s.symbol}
                     </td>
                     <td className={`p-2 text-center font-bold ${sell ? 'text-red-400' : p.direction === 'BUY' ? 'text-green-400' : 'text-gray-400'}`}>{p.direction ?? '—'}</td>
+                    <td className="p-2 text-center min-w-[190px]">
+                      <div className={`font-semibold ${p.trendRegime === 'BULLISH' ? 'text-green-300' : p.trendRegime === 'BEARISH' ? 'text-red-300' : 'text-yellow-300'}`}>
+                        {p.marketContext ?? (p.trendRegime ? `${p.trendRegime} 4H TREND` : '4H TREND UNAVAILABLE')}
+                      </div>
+                      <div className={`text-[10px] mt-1 whitespace-normal ${String(p.marketPhase ?? '').includes('CONTINUATION') ? 'text-cyan-300' : String(p.marketPhase ?? '').includes('REVERSAL') ? 'text-amber-300' : 'text-gray-400'}`}>
+                        {p.marketPhase ?? 'UNCLASSIFIED'}
+                      </div>
+                      <div className="text-[10px] text-gray-500">EMA regime: {p.emaRegime ?? '—'}</div>
+                    </td>
                     <td className="p-2 text-center">
                       <div className={`font-semibold ${s.fifteenMinuteTrendline?.side === 'RESISTANCE' ? 'text-red-300' : s.fifteenMinuteTrendline?.side === 'SUPPORT' ? 'text-green-300' : 'text-gray-400'}`}>{s.fifteenMinuteTrendline?.status ?? 'UNAVAILABLE'}</div>
                       {s.fifteenMinuteTrendline?.available && s.fifteenMinuteTrendline?.points >= 3 && <div className="text-[10px] text-gray-400">3 confirmed swings · line {fmtPrice(s.fifteenMinuteTrendline.linePrice)} · zone {fmtPrice(s.fifteenMinuteTrendline.zonePrice)}</div>}
@@ -6249,7 +6274,7 @@ latestRSI,
                     </td>
                   </tr>;
                 })}
-              {zoneTradeRows.length === 0 && <tr><td colSpan={12} className="p-4 text-center text-gray-500">No matching symbols have a calculated Table 5 plan. Check the search/favorite filter or wait for a qualifying completed 15M setup.</td></tr>}
+              {zoneTradeRows.length === 0 && <tr><td colSpan={13} className="p-4 text-center text-gray-500">No matching symbols have a calculated Table 5 plan. Check the search/favorite filter or wait for a qualifying completed 15M setup.</td></tr>}
             </tbody>
           </table>
         <TablePagination page={zoneTradePage} setPage={setZoneTradePage} totalRows={zoneTradeRows.length} pageSize={TABLE_PAGE_SIZE} />
