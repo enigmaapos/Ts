@@ -2105,7 +2105,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     return false;
   }
 
-  // Match the exact BUY/SELL setup rules displayed in the 15m Trade Setup column.
+  // Match the exact BUY/SELL possible-pullback rules displayed in the 15m Possible Pullback column.
   if (tradeSetupFilter !== 'all') {
     const setupItem = s.multiTimeframeAlignment?.['15m'];
     const sellSetup = setupItem?.bullishBreakout === true && setupItem?.bearishDivergence?.divergence === true;
@@ -2277,8 +2277,12 @@ const possibleReversalTableSignals = useMemo(() => {
   const rows = signals
   .filter((s) => masterVisibleSymbolSet.has(s.symbol))
   .filter((s) => {
-    const signal = s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal;
-    return signal === 'BUY' || signal === 'SELL';
+    const item = s.multiTimeframeAlignment?.['15m'];
+    const reversalSignal = item?.possibleReversal?.signal;
+    const continuationSignal = item?.confirmedReversal?.signal;
+    // Confirmed continuation has priority over an early possible-reversal warning.
+    return (reversalSignal === 'BUY' || reversalSignal === 'SELL') &&
+      continuationSignal !== 'BUY' && continuationSignal !== 'SELL';
   })
   .filter((s) => possibleReversalTableFilter === 'all' ||
     s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === possibleReversalTableFilter.toUpperCase())
@@ -4977,12 +4981,12 @@ latestRSI,
 
     {/* 🧭 15m Trade Setup Filter */}
     <div>
-      <p className="text-gray-400 mb-2 font-semibold">🧭 15m Trade Setup:</p>
+      <p className="text-gray-400 mb-2 font-semibold">🧭 15m Possible Pullback:</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'buy' ? 'all' : 'buy')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'}`}>BUY SETUP ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bearishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bullishDivergence?.divergence === true).length})</button>
-        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'sell' ? 'all' : 'sell')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}>SELL SETUP ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bullishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bearishDivergence?.divergence === true).length})</button>
+        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'buy' ? 'all' : 'buy')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK BUY ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bearishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bullishDivergence?.divergence === true).length})</button>
+        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'sell' ? 'all' : 'sell')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bullishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bearishDivergence?.divergence === true).length})</button>
       </div>
-      <p className="text-xs text-gray-500 mt-1">Tap the active filter again to show all trade setups.</p>
+      <p className="text-xs text-gray-500 mt-1">Tap the active filter again to show all possible pullbacks.</p>
     </div>
 
     {/* ✅ Signal Filters Section */}
@@ -5362,7 +5366,7 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">Breakout Status</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Accumulation (15m / 1h / 4h)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m — PH Session</th>
-        <th className="px-3 py-2 text-center whitespace-nowrap">15m Trade Setup</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">15m Possible Pullback</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Possible Reversal</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Confirmed Continuation</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Signal ({timeframe.toUpperCase()})</th>
@@ -5640,7 +5644,7 @@ latestRSI,
                 if (sellSetup) {
                   return (
                     <div className="flex flex-col gap-1 leading-tight">
-                      <strong className="text-red-400 text-sm">SELL SETUP</strong>
+                      <strong className="text-red-400 text-sm">POSSIBLE PULLBACK — SELL</strong>
                       <span className="text-[10px] text-gray-400">Bullish breakout + bearish divergence</span>
                     </div>
                   );
@@ -5648,7 +5652,7 @@ latestRSI,
                 if (buySetup) {
                   return (
                     <div className="flex flex-col gap-1 leading-tight">
-                      <strong className="text-green-400 text-sm">BUY SETUP</strong>
+                      <strong className="text-green-400 text-sm">POSSIBLE PULLBACK — BUY</strong>
                       <span className="text-[10px] text-gray-400">Bearish breakout + bullish divergence</span>
                     </div>
                   );
@@ -5658,7 +5662,13 @@ latestRSI,
             </td>
             <td className="px-3 py-2 text-center align-middle min-w-[190px]">
               {(() => {
-                const reversal = s.multiTimeframeAlignment?.['15m']?.possibleReversal;
+                const fifteenMinute = s.multiTimeframeAlignment?.['15m'];
+                const reversal = fifteenMinute?.possibleReversal;
+                const continuationSignal = fifteenMinute?.confirmedReversal?.signal;
+                // Continuation takes priority; hide the possible-reversal signal while active.
+                if (continuationSignal === 'BUY' || continuationSignal === 'SELL') {
+                  return <strong className="text-gray-500">—</strong>;
+                }
                 if (!reversal || reversal.available !== true) {
                   return <strong className="text-gray-500">N/A — incomplete data</strong>;
                 }
@@ -5777,7 +5787,7 @@ latestRSI,
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-lg font-bold text-yellow-300">Possible Reversal Table — 15m</h2>
-          <p className="text-xs text-gray-400">Early warning signals from the current Philippine 08:00–08:00 session. Follows Table 1 master filters and sort order; BUY/SELL narrows this table further.</p>
+          <p className="text-xs text-gray-400">Early warning signals from the current Philippine 08:00–08:00 session. Hidden when a confirmed bullish/bearish continuation is active. Follows Table 1 master filters and sort order.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setPossibleReversalExpanded(v => !v)}
@@ -5788,11 +5798,11 @@ latestRSI,
           <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setPossibleReversalTableFilter(v => v === 'buy' ? 'all' : 'buy')}
             className={`px-3 py-1.5 rounded border font-semibold ${possibleReversalTableFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700'}`}>
-            BUY ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'BUY').length})
+            BUY ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'BUY' && !['BUY', 'SELL'].includes(s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal)).length})
           </button>
           <button type="button" onClick={() => setPossibleReversalTableFilter(v => v === 'sell' ? 'all' : 'sell')}
             className={`px-3 py-1.5 rounded border font-semibold ${possibleReversalTableFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700'}`}>
-            SELL ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'SELL').length})
+            SELL ({signals.filter(s => masterVisibleSymbolSet.has(s.symbol) && s.multiTimeframeAlignment?.['15m']?.possibleReversal?.signal === 'SELL' && !['BUY', 'SELL'].includes(s.multiTimeframeAlignment?.['15m']?.confirmedReversal?.signal)).length})
           </button>
           <button type="button" onClick={() => setPossibleReversalTableFilter('all')}
             className={`px-3 py-1.5 rounded border ${possibleReversalTableFilter === 'all' ? 'bg-gray-700 text-white border-gray-500' : 'bg-gray-800 text-gray-300 border-gray-600'}`}>All</button>
