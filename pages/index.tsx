@@ -1790,13 +1790,34 @@ function calculateExtremeUpsidePotential(args: {
   const latest = m15.slice(-2);
   const prior = m15.slice(-22, -2);
   let breakoutStatus = 'UNCONFIRMED';
+  let breakoutDetail = 'Need at least 2 completed 15m candles and 5 prior candles to assess breakout levels';
   if (latest.length >= 2 && prior.length >= 5) {
-    const resistance = Math.max(...prior.map(c=>c.high));
+    const resistance = Math.max(...prior.map(c => c.high));
+    const support = Math.min(...prior.map(c => c.low));
     const last = latest[latest.length - 1];
-    breakoutStatus = last.close > resistance ? 'BREAKOUT CONFIRMED'
-      : last.high > resistance ? 'BREAKOUT DEVELOPING' : 'NOT BROKEN OUT';
+    // "Pre-breakout" is a watch zone, not a breakout: the latest completed
+    // close is within 1% below the prior-20-candle resistance.
+    const distanceToResistancePct = resistance > 0
+      ? ((resistance - last.close) / resistance) * 100
+      : Number.POSITIVE_INFINITY;
+    if (last.close > resistance) {
+      breakoutStatus = 'BREAKOUT CONFIRMED';
+      breakoutDetail = 'Completed 15m candle closed above the previous 20-candle resistance';
+    } else if (last.close < support) {
+      breakoutStatus = 'BREAKDOWN';
+      breakoutDetail = 'Completed 15m candle closed below the previous 20-candle support';
+    } else if (last.high > resistance) {
+      breakoutStatus = 'BREAKOUT DEVELOPING';
+      breakoutDetail = 'Candle high crossed resistance, but its close did not hold above it';
+    } else if (distanceToResistancePct >= 0 && distanceToResistancePct <= 1) {
+      breakoutStatus = 'PRE-BREAKOUT';
+      breakoutDetail = `Completed 15m close is ${distanceToResistancePct.toFixed(2)}% below resistance (1% watch zone)`;
+    } else {
+      breakoutStatus = 'NOT BROKEN OUT';
+      breakoutDetail = `No breakout; price is ${distanceToResistancePct.toFixed(2)}% below resistance`;
+    }
   }
-  return { score, coverage, stage, breakoutStatus, parts };
+  return { score, coverage, stage, breakoutStatus, breakoutDetail, parts };
 }
 
 export default function Home() {
@@ -1878,7 +1899,7 @@ const toggleFavorite = (symbol: string) => {
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
-const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'confirmed'>('all');
+const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
 const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
@@ -2189,7 +2210,10 @@ const eupRows = useMemo(() => {
     if (eupStageFilter === 'strong' && eup.stage !== 'STRONG EXPANSION SETUP') return false;
     if (eupStageFilter === 'exceptional' && eup.stage !== 'EXCEPTIONAL CONDITIONS') return false;
     if (eupStageFilter === 'not-broken' && eup.breakoutStatus !== 'NOT BROKEN OUT') return false;
+    if (eupStageFilter === 'pre-breakout' && eup.breakoutStatus !== 'PRE-BREAKOUT') return false;
+    if (eupStageFilter === 'developing' && eup.breakoutStatus !== 'BREAKOUT DEVELOPING') return false;
     if (eupStageFilter === 'confirmed' && eup.breakoutStatus !== 'BREAKOUT CONFIRMED') return false;
+    if (eupStageFilter === 'breakdown' && eup.breakoutStatus !== 'BREAKDOWN') return false;
     return true;
   }).sort((a: any, b: any) => {
     if (eupPriceChangeSort !== 'none') {
@@ -5944,7 +5968,7 @@ latestRSI,
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h2 className="text-lg font-bold text-amber-300">Extreme Upside Potential — Binance USDT Perpetuals</h2>
-          <p className="text-xs text-gray-400">Early expansion-condition research score, not a price prediction or probability of reaching any target. Uses existing 15m / 1h / 4h candles and 24h quote volume.</p>
+          <p className="text-xs text-gray-400">Early expansion-condition research score, not a price prediction. Breakout status uses completed 15m candles and prior 20-candle support/resistance; PRE-BREAKOUT means within 1% below resistance.</p>
         </div>
         <select value={eupStageFilter} onChange={e => setEupStageFilter(e.target.value as typeof eupStageFilter)}
           className="px-2 py-1.5 rounded border border-amber-700 bg-gray-800 text-xs text-amber-200">
@@ -5953,8 +5977,11 @@ latestRSI,
           <option value="accumulation">Accumulation Candidates</option>
           <option value="strong">Strong Expansion Setups</option>
           <option value="exceptional">Exceptional Conditions</option>
+          <option value="pre-breakout">Pre-Breakout (within 1% of resistance)</option>
+          <option value="developing">Breakout Developing</option>
           <option value="not-broken">Not Yet Broken Out</option>
           <option value="confirmed">Breakout Confirmed</option>
+          <option value="breakdown">Breakdown Confirmed</option>
         </select>
       </div>
       <div className="flex flex-wrap gap-3 text-xs mb-2">
@@ -6003,7 +6030,15 @@ latestRSI,
                 <td className="p-2 text-center">{part('structure')}</td>
                 <td className="p-2 text-center">{part('compression')}</td>
                 <td className="p-2 text-right">{p.liquidity?.detail ?? 'N/A'}</td>
-                <td className="p-2 text-center">{e.breakoutStatus}</td>
+                <td className={`p-2 text-center font-semibold whitespace-nowrap ${
+                  e.breakoutStatus === 'BREAKOUT CONFIRMED' ? 'text-green-300' :
+                  e.breakoutStatus === 'BREAKDOWN' ? 'text-red-300' :
+                  e.breakoutStatus === 'PRE-BREAKOUT' ? 'text-cyan-300' :
+                  e.breakoutStatus === 'BREAKOUT DEVELOPING' ? 'text-yellow-300' : 'text-gray-400'
+                }`}>
+                  <div>{e.breakoutStatus}</div>
+                  <div className="text-[10px] font-normal text-gray-500 whitespace-normal">{e.breakoutDetail ?? ''}</div>
+                </td>
               </tr>;
             })}
             {eupRows.length === 0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No EUP candidates match the current filter. Wait for the scanner to complete its symbol analysis or choose All EUP candidates.</td></tr>}
