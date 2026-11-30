@@ -2732,9 +2732,9 @@ const signalCounts = useMemo(() => {
       // accumulating indefinitely during long-running browser sessions.
       if (klineCache.size > 1200) {
         const pruneAt = Date.now();
-        for (const [key, entry] of klineCache) {
+        klineCache.forEach((entry, key) => {
           if (entry.expiresAt <= pruneAt) klineCache.delete(key);
-        }
+        });
         while (klineCache.size > 1600) {
           const oldestKey = klineCache.keys().next().value;
           if (oldestKey === undefined) break;
