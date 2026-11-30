@@ -5023,8 +5023,8 @@ latestRSI,
     <div>
       <p className="text-gray-400 mb-2 font-semibold">🧭 15m Possible Pullback:</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'buy' ? 'all' : 'buy')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK BUY ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bearishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bullishDivergence?.divergence === true).length})</button>
-        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'sell' ? 'all' : 'sell')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bullishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bearishDivergence?.divergence === true).length})</button>
+        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'buy' ? 'all' : 'buy')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'buy' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK — PRESSURE BUY ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bearishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bullishDivergence?.divergence === true).length})</button>
+        <button type="button" onClick={() => setTradeSetupFilter(v => v === 'sell' ? 'all' : 'sell')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK — PRESSURE SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bullishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bearishDivergence?.divergence === true).length})</button>
       </div>
       <p className="text-xs text-gray-500 mt-1">Tap the active filter again to show all possible pullbacks.</p>
     </div>
@@ -5684,7 +5684,7 @@ latestRSI,
                 if (sellSetup) {
                   return (
                     <div className="flex flex-col gap-1 leading-tight">
-                      <strong className="text-red-400 text-sm">POSSIBLE PULLBACK — SELL</strong>
+                      <strong className="text-red-400 text-sm">POSSIBLE PULLBACK — PRESSURE SELL</strong>
                       <span className="text-[10px] text-gray-400">Bullish breakout + bearish divergence</span>
                     </div>
                   );
@@ -5692,7 +5692,7 @@ latestRSI,
                 if (buySetup) {
                   return (
                     <div className="flex flex-col gap-1 leading-tight">
-                      <strong className="text-green-400 text-sm">POSSIBLE PULLBACK — BUY</strong>
+                      <strong className="text-green-400 text-sm">POSSIBLE PULLBACK — PRESSURE BUY</strong>
                       <span className="text-[10px] text-gray-400">Bearish breakout + bullish divergence</span>
                     </div>
                   );
@@ -5722,7 +5722,7 @@ latestRSI,
                 return (
                   <div className="flex flex-col gap-1 leading-tight">
                     <strong className={`text-sm ${isSell ? 'text-red-400' : 'text-green-400'}`}>
-                      POSSIBLE REVERSAL — {reversal.signal}
+                      POSSIBLE REVERSAL — PRESSURE {reversal.signal}
                     </strong>
                     <span className="text-[10px] text-gray-300">
                       {isSell ? 'Bullish trend · Higher high' : 'Bearish trend · Lower low'}
@@ -5881,7 +5881,7 @@ latestRSI,
                 <td className={`p-2 text-right font-semibold tabular-nums ${Number(s.priceChangePercent) > 0 ? "text-green-400" : Number(s.priceChangePercent) < 0 ? "text-red-400" : "text-gray-300"}`}>
                   {s.priceChangePercent != null && Number.isFinite(Number(s.priceChangePercent)) ? `${Number(s.priceChangePercent).toFixed(2)}%` : "N/A"}
                 </td>
-                <td className={`p-2 text-center font-bold ${sell ? 'text-red-400' : 'text-green-400'}`}>{sell ? 'POSSIBLE REVERSAL — SELL' : 'POSSIBLE REVERSAL — BUY'}</td>
+                <td className={`p-2 text-center font-bold ${sell ? 'text-red-400' : 'text-green-400'}`}>{sell ? 'POSSIBLE REVERSAL — PRESSURE SELL' : 'POSSIBLE REVERSAL — PRESSURE BUY'}</td>
                 <td className="p-2 text-center">{String(r.mainTrend ?? 'N/A').toUpperCase()}</td>
                 <td className="p-2 text-right">{Number(r.previousPrice).toPrecision(7)}</td>
                 <td className="p-2 text-right">{Number(r.breakoutPrice).toPrecision(7)}</td>
