@@ -1690,11 +1690,18 @@ function calculateExtremeUpsidePotential(args: {
   accumulation: any; quoteVolume24h: number | null;
 }) {
   const { candles15m, candles1h, candles4h, accumulation, quoteVolume24h } = args;
-  const valid = (rows: Candle[]) => rows.filter(c =>
-    Number.isFinite(c.close) && c.close > 0 && Number.isFinite(c.volume) && c.volume >= 0 &&
+  const now = Date.now();
+  const validCompleted = (rows: Candle[]) => rows.filter(c =>
+    Number.isFinite(c.closeTime) && c.closeTime <= now &&
+    Number.isFinite(c.close) && c.close > 0 &&
+    Number.isFinite(c.volume) && c.volume >= 0 &&
     Number.isFinite(c.high) && Number.isFinite(c.low) && c.high >= c.low
   );
-  const m15 = valid(candles15m), h1 = valid(candles1h), h4 = valid(candles4h);
+  // Filter and validate each timeframe once. All EUP components below reuse
+  // these arrays rather than repeatedly traversing the same candle history.
+  const m15 = validCompleted(candles15m);
+  const h1 = validCompleted(candles1h);
+  const h4 = validCompleted(candles4h);
   const parts: Record<string, { score: number | null; max: number; detail: string }> = {};
   const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
 
@@ -1706,12 +1713,13 @@ function calculateExtremeUpsidePotential(args: {
     detail: Number.isFinite(accConfidence) ? `${Math.round(accConfidence)}% existing accumulation confidence` : 'Unavailable'
   };
 
-  // Relative volume: compare the latest completed candle with the prior 20 completed candles.
+  // Relative volume: latest completed candle vs the preceding 20 completed candles.
   const relVol = (rows: Candle[]) => {
-    const completed = rows.filter(c => c.closeTime <= Date.now());
-    if (completed.length < 21) return null;
-    const recent = completed[completed.length - 1];
-    const baseline = completed.slice(-21, -1).reduce((sum, c) => sum + c.volume, 0) / 20;
+    if (rows.length < 21) return null;
+    const recent = rows[rows.length - 1];
+    let baselineSum = 0;
+    for (let i = rows.length - 21; i < rows.length - 1; i++) baselineSum += rows[i].volume;
+    const baseline = baselineSum / 20;
     return baseline > 0 ? recent.volume / baseline : null;
   };
   const rv15 = relVol(m15), rv4 = relVol(h4);
@@ -1721,13 +1729,14 @@ function calculateExtremeUpsidePotential(args: {
 
   // Structure: EMA alignment and higher-low progression, using completed candles only.
   const structureFor = (rows: Candle[]) => {
-    const completed = rows.filter(c => c.closeTime <= Date.now());
-    if (completed.length < 205) return null;
-    const closes = completed.map(c => c.close);
-    const e50 = calculateEMA(closes, 50).at(-1);
-    const e200 = calculateEMA(closes, 200).at(-1);
-    const price = closes.at(-1)!;
-    const recent = completed.slice(-8);
+    if (rows.length < 205) return null;
+    const closes = rows.map(c => c.close);
+    const ema50 = calculateEMA(closes, 50);
+    const ema200 = calculateEMA(closes, 200);
+    const e50 = ema50[ema50.length - 1];
+    const e200 = ema200[ema200.length - 1];
+    const price = closes[closes.length - 1];
+    const recent = rows.slice(-8);
     const firstLow = Math.min(...recent.slice(0, 4).map(c => c.low));
     const lastLow = Math.min(...recent.slice(4).map(c => c.low));
     return (price > e50 ? 1 : 0) + (e50 > e200 ? 1 : 0) + (lastLow > firstLow ? 1 : 0);
@@ -1739,13 +1748,19 @@ function calculateExtremeUpsidePotential(args: {
     detail: structures.length ? `${structures.reduce((a,b)=>a+b,0)} of ${structures.length * 3} structure checks` : 'Insufficient 1h/4h history'
   };
 
-  // Compression: ATR-like average candle range relative to price, compared with prior range.
+  // Compression: compare recent 10 candle ranges with the prior 30.
   const compressionFor = (rows: Candle[]) => {
-    const completed = rows.filter(c => c.closeTime <= Date.now());
-    if (completed.length < 41) return null;
-    const ranges = completed.slice(-40).map(c => (c.high - c.low) / Math.max(c.close, Number.EPSILON));
-    const recent = ranges.slice(-10).reduce((a,b)=>a+b,0)/10;
-    const prior = ranges.slice(0,30).reduce((a,b)=>a+b,0)/30;
+    if (rows.length < 41) return null;
+    let recentSum = 0, priorSum = 0;
+    for (let i = rows.length - 10; i < rows.length; i++) {
+      recentSum += (rows[i].high - rows[i].low) / Math.max(rows[i].close, Number.EPSILON);
+    }
+    for (let i = rows.length - 40; i < rows.length - 10; i++) {
+      priorSum += (rows[i].high - rows[i].low) / Math.max(rows[i].close, Number.EPSILON);
+    }
+    // Preserve the original comparison: most recent 10 vs preceding 30.
+    const recent = recentSum / 10;
+    const prior = priorSum / 30;
     return prior > 0 ? recent / prior : null;
   };
   const compression = compressionFor(h4);
@@ -1772,15 +1787,15 @@ function calculateExtremeUpsidePotential(args: {
     : score >= 75 ? 'STRONG EXPANSION SETUP'
     : score >= 60 ? 'ACCUMULATION CANDIDATE'
     : score >= 40 ? 'EARLY WATCH' : 'LOW EVIDENCE';
-  const breakoutStatus = (() => {
-    const latest = m15.filter(c => c.closeTime <= Date.now()).slice(-2);
-    const prior = m15.filter(c => c.closeTime <= Date.now()).slice(-22, -2);
-    if (latest.length < 2 || prior.length < 5) return 'UNCONFIRMED';
+  const latest = m15.slice(-2);
+  const prior = m15.slice(-22, -2);
+  let breakoutStatus = 'UNCONFIRMED';
+  if (latest.length >= 2 && prior.length >= 5) {
     const resistance = Math.max(...prior.map(c=>c.high));
-    const last = latest[latest.length-1];
-    return last.close > resistance ? 'BREAKOUT CONFIRMED'
+    const last = latest[latest.length - 1];
+    breakoutStatus = last.close > resistance ? 'BREAKOUT CONFIRMED'
       : last.high > resistance ? 'BREAKOUT DEVELOPING' : 'NOT BROKEN OUT';
-  })();
+  }
   return { score, coverage, stage, breakoutStatus, parts };
 }
 
@@ -2686,23 +2701,46 @@ const signalCounts = useMemo(() => {
       throw new Error(`${label} failed`);
     };
 
-    // Cache klines briefly to deduplicate the selected timeframe request against
-    // the same timeframe's multi-timeframe request in the same analysis pass.
-    // The short TTL keeps live-candle freshness while reducing duplicate API weight.
+    // Timeframe-aware cache: keep the selected/live 15m data fresh, while
+    // reusing slower higher-timeframe context across nearby scan cycles.
+    // EUP's 1h/4h structure and relative-volume checks use COMPLETED candles,
+    // so a short cache does not change their completed-candle signal semantics.
     const klineCache = new Map<string, { expiresAt: number; raw: any[] }>();
-    const KLINE_CACHE_TTL_MS = 5_000;
-    const MONTHLY_KLINE_CACHE_TTL_MS = 5 * 60 * 1000;
+    const KLINE_CACHE_TTL_BY_INTERVAL: Record<string, number> = {
+      '15m': 5_000,
+      '1h': 60_000,
+      '2h': 15_000,
+      '4h': 30_000,
+      '1d': 30_000,
+      '1M': 5 * 60 * 1000,
+    };
     const fetchKlines = async (symbol: string, interval: string, label: string, limit = 500) => {
       const cacheKey = `${symbol}:${interval}:${limit}`;
+      const now = Date.now();
       const cached = klineCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) return cached.raw;
+      if (cached && cached.expiresAt > now) return cached.raw;
+      if (cached) klineCache.delete(cacheKey);
 
       const raw = await safeFetchJson<any[]>(
         `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`,
         label
       );
-      const ttl = interval === '1M' ? MONTHLY_KLINE_CACHE_TTL_MS : KLINE_CACHE_TTL_MS;
+      const ttl = KLINE_CACHE_TTL_BY_INTERVAL[interval] ?? 5_000;
       klineCache.set(cacheKey, { raw, expiresAt: Date.now() + ttl });
+
+      // Prevent expired entries for symbols no longer near the scan cursor from
+      // accumulating indefinitely during long-running browser sessions.
+      if (klineCache.size > 1200) {
+        const pruneAt = Date.now();
+        for (const [key, entry] of klineCache) {
+          if (entry.expiresAt <= pruneAt) klineCache.delete(key);
+        }
+        while (klineCache.size > 1600) {
+          const oldestKey = klineCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          klineCache.delete(oldestKey);
+        }
+      }
       return raw;
     };
 
@@ -2974,7 +3012,7 @@ const requestedTimeframes = [...alignmentTimeframes, '1h'] as const;
 const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) => {
   if (tf === interval) return { tf, tfCandles: candles, error: null as string | null };
   try {
-    const tfRaw = await fetchKlines(symbol, tf, `${symbol} ${tf} metrics klines`, tf === '1h' ? 30 : 500);
+    const tfRaw = await fetchKlines(symbol, tf, `${symbol} ${tf} metrics klines`, tf === '1h' ? 210 : 500);
     const tfCandles: Candle[] = tfRaw.map((c: any) => ({
       timestamp: +c[0], open: +c[1], high: +c[2], low: +c[3],
       close: +c[4], volume: +c[5], closeTime: +c[6]
