@@ -2176,10 +2176,11 @@ const filteredAndSortedSignals = useMemo(() => {
 }, [filteredSignals, sortField, sortOrder]);
 
 const eupRows = useMemo(() => {
-  const query = searchTerm;
-  return signals.filter((s: any) => {
+  // EUP inherits the complete Main Scanner filter pipeline. This keeps both
+  // tables synchronized while preserving EUP's own classification filter
+  // and independent score-based ordering.
+  return filteredSignals.filter((s: any) => {
     if (!s?.extremeUpsidePotential) return false;
-    if (query && !String(s.symbol ?? '').toLowerCase().includes(query)) return false;
     const eup = s.extremeUpsidePotential;
     if (eup.coverage < 60) return false;
     if (eupStageFilter === 'watch' && eup.stage !== 'EARLY WATCH') return false;
@@ -2193,7 +2194,7 @@ const eupRows = useMemo(() => {
     (b.extremeUpsidePotential.score - a.extremeUpsidePotential.score) ||
     String(a.symbol).localeCompare(String(b.symbol))
   );
-}, [signals, searchTerm, eupStageFilter]);
+}, [filteredSignals, eupStageFilter]);
 
 // Table 1 is the master view for every table. Build its symbol rank once so
 // Tables 2–6 can inherit the exact same order with a cheap O(n log n) rank sort,
