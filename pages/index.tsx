@@ -3196,16 +3196,39 @@ for (const loaded of loadedTimeframes) {
     const currentSessionLow = currentSessionIndexed.length
       ? Math.min(...currentSessionIndexed.map(({ c }) => c.low)) : null;
 
-    // Active RSI price divergence for this timeframe, using completed candles
-    // and the exact Philippines 08:00–08:00 session.
-    const previousSessionLastIndex = previousSessionIndexed.length ? previousSessionIndexed[previousSessionIndexed.length - 1].index : -1;
-    const currentSessionLastIndex = currentSessionIndexed.length ? currentSessionIndexed[currentSessionIndexed.length - 1].index : -1;
-    const previousHighItem = previousSessionIndexed.length ? previousSessionIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
-    const currentHighItem = currentSessionIndexed.length ? currentSessionIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
-    const previousLowItem = previousSessionIndexed.length ? previousSessionIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
-    const currentLowItem = currentSessionIndexed.length ? currentSessionIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
-    const previousSessionRSI = previousSessionLastIndex >= 0 ? tfRSI14[previousSessionLastIndex] : NaN;
-    const currentSessionRSI = currentSessionLastIndex >= 0 ? tfRSI14[currentSessionLastIndex] : NaN;
+    // Active RSI price divergence uses completed candles and compares the
+    // previous completed session with the current session. For 1D only, use
+    // UTC calendar-month boundaries (e.g. Jan 1 -> Feb 1); do not alter the
+    // existing 15m / 2h / 4h 08:00–08:00 PH session calculations or the
+    // other 1D session-based metrics above.
+    const divergenceSession = tf === '1d' ? getSessions('1M') : tfSession;
+    const divergenceCurrentIndexed = completedIndexed.filter(({ c }) =>
+      c.timestamp >= divergenceSession.sessionStart && c.timestamp < divergenceSession.sessionEnd
+    );
+    const divergencePreviousIndexed = completedIndexed.filter(({ c }) =>
+      c.timestamp >= divergenceSession.prevSessionStart && c.timestamp < divergenceSession.prevSessionEnd
+    );
+
+    const previousSessionLastIndex = divergencePreviousIndexed.length
+      ? divergencePreviousIndexed[divergencePreviousIndexed.length - 1].index : -1;
+    const currentSessionLastIndex = divergenceCurrentIndexed.length
+      ? divergenceCurrentIndexed[divergenceCurrentIndexed.length - 1].index : -1;
+    const previousHighItem = divergencePreviousIndexed.length
+      ? divergencePreviousIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
+    const currentHighItem = divergenceCurrentIndexed.length
+      ? divergenceCurrentIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
+    const previousLowItem = divergencePreviousIndexed.length
+      ? divergencePreviousIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
+    const currentLowItem = divergenceCurrentIndexed.length
+      ? divergenceCurrentIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
+    const divergencePreviousHigh = previousHighItem?.c.high ?? null;
+    const divergenceCurrentHigh = currentHighItem?.c.high ?? null;
+    const divergencePreviousLow = previousLowItem?.c.low ?? null;
+    const divergenceCurrentLow = currentLowItem?.c.low ?? null;
+    const previousSessionRSI = previousSessionLastIndex >= 0
+      ? tfRSI14[previousSessionLastIndex] : NaN;
+    const currentSessionRSI = currentSessionLastIndex >= 0
+      ? tfRSI14[currentSessionLastIndex] : NaN;
 
     // Today's-session Possible Reversal: compare today's price breakout against
     // the previous session extreme, while RSI uses today's own RSI extreme
@@ -3277,14 +3300,16 @@ for (const loaded of loadedTimeframes) {
       timestamp: latestCompletedIndex >= 0 ? tfCandles[latestCompletedIndex].timestamp : null
     };
 
-    const divergenceDataAvailable = Boolean(previousSessionIndexed.length && currentSessionIndexed.length &&
+    const divergenceDataAvailable = Boolean(divergencePreviousIndexed.length && divergenceCurrentIndexed.length &&
+      Number.isFinite(divergencePreviousHigh) && Number.isFinite(divergenceCurrentHigh) &&
+      Number.isFinite(divergencePreviousLow) && Number.isFinite(divergenceCurrentLow) &&
       Number.isFinite(previousSessionRSI) && Number.isFinite(currentSessionRSI));
     const bearishDivergence = {
       available: divergenceDataAvailable,
-      divergence: divergenceDataAvailable && currentSessionHigh! > previousSessionHigh! && currentSessionRSI < previousSessionRSI,
+      divergence: divergenceDataAvailable && divergenceCurrentHigh! > divergencePreviousHigh! && currentSessionRSI < previousSessionRSI,
       type: 'bearish',
-      previousPrice: previousSessionHigh,
-      currentPrice: currentSessionHigh,
+      previousPrice: divergencePreviousHigh,
+      currentPrice: divergenceCurrentHigh,
       previousRSI: Number.isFinite(previousSessionRSI) ? previousSessionRSI : null,
       currentRSI: Number.isFinite(currentSessionRSI) ? currentSessionRSI : null,
       previousTimestamp: previousHighItem?.c.timestamp ?? null,
@@ -3292,10 +3317,10 @@ for (const loaded of loadedTimeframes) {
     };
     const bullishDivergence = {
       available: divergenceDataAvailable,
-      divergence: divergenceDataAvailable && currentSessionLow! < previousSessionLow! && currentSessionRSI > previousSessionRSI,
+      divergence: divergenceDataAvailable && divergenceCurrentLow! < divergencePreviousLow! && currentSessionRSI > previousSessionRSI,
       type: 'bullish',
-      previousPrice: previousSessionLow,
-      currentPrice: currentSessionLow,
+      previousPrice: divergencePreviousLow,
+      currentPrice: divergenceCurrentLow,
       previousRSI: Number.isFinite(previousSessionRSI) ? previousSessionRSI : null,
       currentRSI: Number.isFinite(currentSessionRSI) ? currentSessionRSI : null,
       previousTimestamp: previousLowItem?.c.timestamp ?? null,
