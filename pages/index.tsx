@@ -1879,6 +1879,7 @@ const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('a
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'confirmed'>('all');
+const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
 const [possibleReversalSortOrder, setPossibleReversalSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -2190,11 +2191,21 @@ const eupRows = useMemo(() => {
     if (eupStageFilter === 'not-broken' && eup.breakoutStatus !== 'NOT BROKEN OUT') return false;
     if (eupStageFilter === 'confirmed' && eup.breakoutStatus !== 'BREAKOUT CONFIRMED') return false;
     return true;
-  }).sort((a: any, b: any) =>
-    (b.extremeUpsidePotential.score - a.extremeUpsidePotential.score) ||
-    String(a.symbol).localeCompare(String(b.symbol))
-  );
-}, [filteredSignals, eupStageFilter]);
+  }).sort((a: any, b: any) => {
+    if (eupPriceChangeSort !== 'none') {
+      const av = Number(a.priceChangePercent);
+      const bv = Number(b.priceChangePercent);
+      const aMissing = !Number.isFinite(av);
+      const bMissing = !Number.isFinite(bv);
+      if (aMissing !== bMissing) return aMissing ? 1 : -1;
+      if (!aMissing && !bMissing && av !== bv) {
+        return eupPriceChangeSort === 'asc' ? av - bv : bv - av;
+      }
+    }
+    return (b.extremeUpsidePotential.score - a.extremeUpsidePotential.score) ||
+      String(a.symbol).localeCompare(String(b.symbol));
+  });
+}, [filteredSignals, eupStageFilter, eupPriceChangeSort]);
 
 // Table 1 is the master view for every table. Build its symbol rank once so
 // Tables 2–6 can inherit the exact same order with a cheap O(n log n) rank sort,
@@ -5944,7 +5955,14 @@ latestRSI,
       <div className="overflow-auto max-h-[55vh]">
         <table className="w-full min-w-[1250px] text-xs border-collapse">
           <thead className="sticky top-0 bg-gray-800 text-amber-200"><tr>
-            <th className="p-2 text-left">Symbol</th><th className="p-2">EUP Score</th><th className="p-2">Classification</th>
+            <th className="p-2 text-left">Symbol</th>
+            <th className="p-2 whitespace-nowrap">
+              <button type="button" onClick={() => setEupPriceChangeSort(current => current === 'none' ? 'desc' : current === 'desc' ? 'asc' : 'none')}
+                className="hover:text-white" title="Click to sort 24H price change: descending, ascending, then default EUP score">
+                24H Change {eupPriceChangeSort === 'desc' ? '↓' : eupPriceChangeSort === 'asc' ? '↑' : '↕'}
+              </button>
+            </th>
+            <th className="p-2">EUP Score</th><th className="p-2">Classification</th>
             <th className="p-2">Data Coverage</th><th className="p-2">Accumulation</th><th className="p-2">Relative Volume</th>
             <th className="p-2">4H Structure</th><th className="p-2">Compression</th><th className="p-2">24H Quote Volume</th><th className="p-2">Breakout Status</th>
           </tr></thead>
@@ -5961,6 +5979,12 @@ latestRSI,
                   <button type="button" onClick={() => toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol) ? '★' : '☆'}</button>
                   {s.symbol}
                 </td>
+                <td className={`p-2 text-center font-semibold tabular-nums whitespace-nowrap ${
+                  Number(s.priceChangePercent) > 0 ? 'text-green-400' :
+                  Number(s.priceChangePercent) < 0 ? 'text-red-400' : 'text-gray-400'
+                }`}>
+                  {Number.isFinite(Number(s.priceChangePercent)) ? `${Number(s.priceChangePercent) > 0 ? '+' : ''}${Number(s.priceChangePercent).toFixed(2)}%` : 'N/A'}
+                </td>
                 <td className="p-2 text-center font-bold tabular-nums text-amber-200">{e.score}/100</td>
                 <td className={`p-2 text-center font-semibold ${stageColor}`}>{e.stage}</td>
                 <td className="p-2 text-center">{e.coverage}%</td>
@@ -5972,7 +5996,7 @@ latestRSI,
                 <td className="p-2 text-center">{e.breakoutStatus}</td>
               </tr>;
             })}
-            {eupRows.length === 0 && <tr><td colSpan={10} className="p-4 text-center text-gray-500">No EUP candidates match the current filter. Wait for the scanner to complete its symbol analysis or choose All EUP candidates.</td></tr>}
+            {eupRows.length === 0 && <tr><td colSpan={11} className="p-4 text-center text-gray-500">No EUP candidates match the current filter. Wait for the scanner to complete its symbol analysis or choose All EUP candidates.</td></tr>}
           </tbody>
         </table>
       </div>
