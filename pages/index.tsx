@@ -1912,6 +1912,12 @@ const toggleFavorite = (symbol: string) => {
   });
 };
 
+const openBinanceChart = (symbol: string) => {
+  const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9_]+$/.test(normalizedSymbol)) return;
+  window.open(`https://www.binance.com/en/futures/${encodeURIComponent(normalizedSymbol)}`, '_blank', 'noopener,noreferrer');
+};
+
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
@@ -4857,15 +4863,13 @@ latestRSI,
           <button
             key={symbol}
             type="button"
-            onClick={() => setSearch(symbol)}
+            onClick={() => openBinanceChart(symbol)}
             className={`px-2 py-0.5 rounded text-[10px] border ${
               analyzedSymbolSet.has(symbol)
                 ? 'border-green-700 bg-gray-700 text-green-300'
                 : 'border-gray-700 bg-gray-900 text-gray-400'
             }`}
-            title={analyzedSymbolSet.has(symbol)
-              ? `${symbol}: analyzed`
-              : `${symbol}: waiting for analysis batch`}
+            title={`Open ${symbol} on Binance Futures${analyzedSymbolSet.has(symbol) ? ' • analyzed' : ' • waiting for analysis batch'}`}
           >
             {symbol}
           </button>
@@ -5583,7 +5587,7 @@ latestRSI,
           <tr key={s.symbol} className="border-b border-gray-700 hover:bg-blue-800/20">
             <td className="px-1 py-2 bg-gray-900 sticky left-0 z-10 text-left truncate max-w-[100px]">
               <div className="flex items-center justify-between gap-1">
-                <span className="truncate">{s.symbol}</span>
+                <button type="button" onClick={() => openBinanceChart(s.symbol)} className="truncate text-cyan-300 hover:text-cyan-200 hover:underline font-semibold" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                 <button
                   className="ml-1 text-yellow-400 hover:text-yellow-300"
                   onClick={() => {
@@ -5901,7 +5905,7 @@ latestRSI,
                     title={favorites.has(s.symbol) ? 'Remove from favorites' : 'Add to favorites'}
                     className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>
                     {favorites.has(s.symbol) ? '★' : '☆'}
-                  </button>{s.symbol}
+                  </button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                 </td>
                 <td className={`p-2 text-right font-semibold tabular-nums ${Number(s.priceChangePercent) > 0 ? "text-green-400" : Number(s.priceChangePercent) < 0 ? "text-red-400" : "text-gray-300"}`}>
                   {s.priceChangePercent != null && Number.isFinite(Number(s.priceChangePercent)) ? `${Number(s.priceChangePercent).toFixed(2)}%` : "N/A"}
@@ -5978,7 +5982,7 @@ latestRSI,
                     title={favorites.has(s.symbol) ? 'Remove from favorites' : 'Add to favorites'}
                     className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>
                     {favorites.has(s.symbol) ? '★' : '☆'}
-                  </button>{s.symbol}
+                  </button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                 </td>
                 <td className={`p-2 text-right font-semibold tabular-nums ${Number(s.priceChangePercent) > 0 ? "text-green-400" : Number(s.priceChangePercent) < 0 ? "text-red-400" : "text-gray-300"}`}>
                   {s.priceChangePercent != null && Number.isFinite(Number(s.priceChangePercent)) ? `${Number(s.priceChangePercent).toFixed(2)}%` : "N/A"}
@@ -6055,7 +6059,7 @@ latestRSI,
               return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
                 <td className="p-2 font-semibold whitespace-nowrap">
                   <button type="button" onClick={() => toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol) ? '★' : '☆'}</button>
-                  {s.symbol}
+                  <button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                 </td>
                 <td className={`p-2 text-center font-semibold tabular-nums whitespace-nowrap ${
                   Number(s.priceChangePercent) > 0 ? 'text-green-400' :
@@ -6166,7 +6170,7 @@ latestRSI,
                     title={favorites.has(s.symbol) ? 'Remove from favorites' : 'Add to favorites'}
                     className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>
                     {favorites.has(s.symbol) ? '★' : '☆'}
-                  </button>{s.symbol}
+                  </button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                 </td>
                   <td className="p-2 text-center">{String(sr.trend ?? 'N/A').toUpperCase()}</td>
                   <td className="p-2 text-right">{Number.isFinite(sr.rsi14) ? Number(sr.rsi14).toFixed(2) : 'N/A'}</td>
@@ -6247,7 +6251,7 @@ latestRSI,
                         title={favorites.has(s.symbol) ? 'Remove from favorites' : 'Add to favorites'}
                         className={`mr-1 ${favorites.has(s.symbol) ? 'text-yellow-300' : 'text-gray-500 hover:text-yellow-300'}`}>
                         {favorites.has(s.symbol) ? '★' : '☆'}
-                      </button>{s.symbol}
+                      </button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                     </td>
                     <td className={`p-2 text-center font-bold ${sell ? 'text-red-400' : p.direction === 'BUY' ? 'text-green-400' : 'text-gray-400'}`}>{p.direction ?? '—'}</td>
                     <td className="p-2 text-center min-w-[190px]">
@@ -6335,7 +6339,7 @@ latestRSI,
             </tr></thead>
             <tbody>
               {visibleDailyReversalRows.map((s:any) => { const d=s.dailyReversal; const mtf=s.multiTimeframeAlignment??{}; const four=mtf['4h']??{}; const fifteen=mtf['15m']??{}; const bull=d.direction==='BULLISH'; return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
-                <td className="p-2 font-semibold whitespace-nowrap"><button type="button" onClick={()=>toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol)?'text-yellow-300':'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol)?'★':'☆'}</button>{s.symbol}</td>
+                <td className="p-2 font-semibold whitespace-nowrap"><button type="button" onClick={()=>toggleFavorite(s.symbol)} className={`mr-1 ${favorites.has(s.symbol)?'text-yellow-300':'text-gray-500 hover:text-yellow-300'}`}>{favorites.has(s.symbol)?'★':'☆'}</button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button></td>
                 <td className="p-2 text-center font-semibold whitespace-normal">{d.pattern}</td>
                 <td className={`p-2 text-center font-bold ${bull?'text-green-300':d.direction==='BEARISH'?'text-red-300':'text-yellow-300'}`}>{d.direction}</td>
                 <td className="p-2 text-center"><div className="font-bold">{d.score ?? '—'}/100</div><div className="text-gray-400">{d.status}</div></td>
