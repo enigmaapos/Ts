@@ -1915,7 +1915,7 @@ const toggleFavorite = (symbol: string) => {
 const openBinanceChart = (symbol: string) => {
   const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
   if (!/^[A-Z0-9_]+$/.test(normalizedSymbol)) return;
-  window.open(`https://www.binance.com/en/futures/${encodeURIComponent(normalizedSymbol)}`, '_blank', 'noopener,noreferrer');
+  window.open(`https://www.binance.bh/en-BH/futures/${encodeURIComponent(normalizedSymbol)}`, '_blank', 'noopener,noreferrer');
 };
 
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
