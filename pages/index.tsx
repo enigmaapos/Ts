@@ -1922,6 +1922,7 @@ const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('a
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
 const [ph0745CandlePatternFilter, setPh0745CandlePatternFilter] = useState<'all' | 'DOJI' | 'SPINNING TOP' | 'BULLISH CANDLE' | 'BEARISH CANDLE' | 'NO DATA'>('all');
+const [ema14InsideEMA70EMA200Filter, setEma14InsideEMA70EMA200Filter] = useState<'all' | 'inside' | 'outside' | 'na'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
 const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
@@ -2166,6 +2167,21 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   if (ph0745CandlePatternFilter !== 'all' &&
       s.ph0745CandlePattern !== ph0745CandlePatternFilter) return false;
 
+  // EMA14 position filter uses the latest 15m EMA values only.
+  // "Inside" means EMA14 is strictly between EMA70 and EMA200, regardless of their order.
+  const latestEMA14Position = Array.isArray(s.ema14InsideResults)
+    ? s.ema14InsideResults[s.ema14InsideResults.length - 1]
+    : null;
+  const ema14PositionAvailable = latestEMA14Position &&
+    Number.isFinite(latestEMA14Position.ema14) &&
+    Number.isFinite(latestEMA14Position.ema70) &&
+    Number.isFinite(latestEMA14Position.ema200);
+  if (ema14InsideEMA70EMA200Filter === 'inside' &&
+      (!ema14PositionAvailable || latestEMA14Position.inside !== true)) return false;
+  if (ema14InsideEMA70EMA200Filter === 'outside' &&
+      (!ema14PositionAvailable || latestEMA14Position.inside !== false)) return false;
+  if (ema14InsideEMA70EMA200Filter === 'na' && ema14PositionAvailable) return false;
+
   // Today PH color filter is independent from the rolling 24h price-change filter.
   if (todayPhChangeFilter !== 'all') {
     const todayChange = s.todayChangePercent;
@@ -2231,7 +2247,8 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   signals, searchTerm, favorites, coinListView,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-  trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, foundationConditionFilter, tradeSetupFilter,
+  trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
+  ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
   ema70200CrossFilter
@@ -5325,6 +5342,62 @@ latestRSI,
       </div>
       <p className="text-xs text-gray-500 mt-1">
         Uses only the fully closed 07:45–08:00 AM Philippine-time 15m candle. Doji body is ≤10% of the candle range; Spinning Top is &gt;10% to ≤30%. This filter is independent of other scanner filters.
+      </p>
+    </div>
+
+    {/* EMA14 position relative to EMA70 and EMA200 — latest 15m candle */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">15m EMA14 Position Between EMA70–EMA200:</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All'],
+          ['inside', 'EMA14 Inside'],
+          ['outside', 'EMA14 Outside'],
+          ['na', 'No Data'],
+        ] as const).map(([value, label]) => {
+          const count = value === 'all'
+            ? signals.length
+            : signals.filter((item) => {
+                const rows = Array.isArray(item.ema14InsideResults) ? item.ema14InsideResults : [];
+                const latest = rows[rows.length - 1];
+                const available = latest &&
+                  Number.isFinite(latest.ema14) &&
+                  Number.isFinite(latest.ema70) &&
+                  Number.isFinite(latest.ema200);
+                if (value === 'na') return !available;
+                if (!available) return false;
+                return value === 'inside' ? latest.inside === true : latest.inside === false;
+              }).length;
+          const active = ema14InsideEMA70EMA200Filter === value;
+          const activeClass = value === 'inside'
+            ? 'bg-yellow-600 text-white border-yellow-400'
+            : value === 'outside'
+              ? 'bg-blue-600 text-white border-blue-400'
+              : value === 'na'
+                ? 'bg-gray-600 text-white border-gray-400'
+                : 'bg-indigo-600 text-white border-indigo-400';
+          const inactiveClass = value === 'inside'
+            ? 'bg-gray-800 text-yellow-300 border-yellow-700 hover:bg-gray-700'
+            : value === 'outside'
+              ? 'bg-gray-800 text-blue-300 border-blue-700 hover:bg-gray-700'
+              : value === 'na'
+                ? 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
+                : 'bg-gray-800 text-indigo-300 border-indigo-700 hover:bg-gray-700';
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setEma14InsideEMA70EMA200Filter(value)}
+              aria-pressed={active}
+              className={`px-3 py-1.5 rounded border font-semibold transition-colors ${active ? activeClass : inactiveClass}`}
+            >
+              {label} ({count})
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-gray-500 mt-1">
+        Uses the latest 15m EMA values. EMA14 must be strictly between EMA70 and EMA200; the EMA70/EMA200 order does not matter. This filter is independent of other scanner filters.
       </p>
     </div>
 
