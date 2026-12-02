@@ -3085,13 +3085,15 @@ const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) =>
   }
 }));
 
-// Fixed two-PH-calendar-day-lagged 08:00 PH reference:
-// On Dec 3, compare live price against the Dec 1 07:45–08:00 PH candle close.
-// The intervening Dec 2 close is deliberately ignored. On Dec 4, the reference
-// advances to Dec 2. Binance kline timestamps are UTC.
+// 08:00 PH references use Binance 15m candles (UTC timestamps):
+// Previous close = yesterday's 07:45–08:00 PH candle.
+// Two-day-lagged close = two calendar days ago's 07:45–08:00 PH candle.
+// Example: on Dec 2, references must be Dec 1 and Nov 30 respectively.
 const phReferenceNow = Date.now();
 const phOffsetMs = 8 * 60 * 60 * 1000;
-const phDayBoundaryUtc = Math.floor((phReferenceNow + phOffsetMs) / 86400000) * 86400000 - phOffsetMs;
+// The 08:00 AM Philippine-time boundary is exactly 00:00 UTC.
+// Do not shift by +8 hours here; doing so moves the reference date back one day.
+const phDayBoundaryUtc = Math.floor(phReferenceNow / 86400000) * 86400000;
 const phReferenceCandleOpen = phDayBoundaryUtc - (2 * 86400000) - (15 * 60 * 1000);
 const phPreviousCloseCandleOpen = phDayBoundaryUtc - (1 * 86400000) - (15 * 60 * 1000);
 const reference15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
