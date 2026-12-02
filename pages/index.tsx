@@ -2715,15 +2715,15 @@ const signalCounts = useMemo(() => {
     setScannerProgress({ completed: 0, total: 0 });
     setNextScanAt(null);
 
-    // Binance-safe high-throughput scanner:
-    // - 15 symbols are analysed per scan cycle.
-    // - Only 3 symbols run concurrently to offset additional timeframe kline requests.
-    // - 1M candles are cached for 5 minutes because monthly analysis uses completed months.
-    // - Waves are spaced instead of using setInterval, so slow scans never overlap.
-    // - 429/418 responses honour Retry-After and use exponential backoff.
-    // - Binance's returned 1-minute request-weight header is monitored.
-    const BATCH_SIZE = 15;
-    const MAX_CONCURRENT = 3;
+    // Binance-safe throughput optimization:
+    // - 30 symbols are analysed per scan cycle so the full market populates sooner
+    //   and each symbol is revisited sooner.
+    // - 4 symbols run concurrently to improve initial and recurring scan throughput.
+    // - Adaptive request-weight checks and 429/418 backoff remain active.
+    // - Waves remain spaced and the self-scheduling loop prevents overlapping cycles.
+    // - 1M candles remain cached for 5 minutes because monthly analysis uses completed months.
+    const BATCH_SIZE = 30;
+    const MAX_CONCURRENT = 4;
     const WAVE_DELAY_MS = 1000;
     const BETWEEN_CYCLE_DELAY_MS = 1500;
     const MAX_RETRIES = 3;
@@ -4906,7 +4906,7 @@ latestRSI,
 
   const results: any[] = [];
 
-  // Process a maximum of 3 symbols concurrently. Each symbol's candle and
+  // Process a maximum of 4 symbols concurrently. Each symbol's candle and
   // ticker requests run together; adaptive backoff still protects Binance.
   for (let offset = 0; offset < batch.length && isMounted; offset += MAX_CONCURRENT) {
     const wave = batch.slice(offset, offset + MAX_CONCURRENT);
