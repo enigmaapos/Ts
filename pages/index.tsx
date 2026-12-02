@@ -1953,6 +1953,11 @@ const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'al
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence1dFilter, setPreviousDivergence1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence1MFilter, setPreviousDivergence1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [rsi14Change15mFilter, setRsi14Change15mFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
+const [rsi14Change2hFilter, setRsi14Change2hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
+const [rsi14Change4hFilter, setRsi14Change4hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
+const [rsi14Change1dFilter, setRsi14Change1dFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
+const [rsi14Change1MFilter, setRsi14Change1MFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [touchedEMA200Filter, setTouchedEMA200Filter] = useState<'all' | 'yes' | 'no'>('all');
 const [touchedEMA100Filter, setTouchedEMA100Filter] = useState<'all' | 'yes' | 'no'>('all');
 const [touchedEMA200PreviousFilter, setTouchedEMA200PreviousFilter] = useState<'all' | 'yes' | 'no'>('all');
@@ -2112,6 +2117,23 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (selected === 'na') {
       if (previousDivergence?.available === true) return false;
     } else if (previousDivergence?.available !== true || previousDivergence.signal !== selected.toUpperCase()) {
+      return false;
+    }
+  }
+
+  const rsi14ChangeFilters: Array<[string, string]> = [
+    ['15m', rsi14Change15mFilter],
+    ['2h', rsi14Change2hFilter],
+    ['4h', rsi14Change4hFilter],
+    ['1d', rsi14Change1dFilter],
+    ['1M', rsi14Change1MFilter]
+  ];
+  for (const [tf, selected] of rsi14ChangeFilters) {
+    if (selected === 'all') continue;
+    const rsiChange = mtf?.[tf]?.rsi14Change;
+    if (selected === 'na') {
+      if (rsiChange?.available === true) return false;
+    } else if (rsiChange?.available !== true || rsiChange.status !== selected.toUpperCase()) {
       return false;
     }
   }
@@ -3120,10 +3142,10 @@ const phOffsetMs = 8 * 60 * 60 * 1000;
 // The 08:00 AM Philippine-time boundary is exactly 00:00 UTC.
 // Do not shift by +8 hours here; doing so moves the reference date back one day.
 const phDayBoundaryUtc = Math.floor(phReferenceNow / 86400000) * 86400000;
-// Previous Close: today's 07:45–08:00 PH candle (opens at 23:45 UTC yesterday).
-const phPreviousCloseCandleOpen = phDayBoundaryUtc - (15 * 60 * 1000);
-// Lagged Close: yesterday's 07:45–08:00 PH candle.
+// Lagged reference: previous calendar day's 07:45–08:00 PH candle.
 const phReferenceCandleOpen = phDayBoundaryUtc - (1 * 86400000) - (15 * 60 * 1000);
+// Previous close: current PH day's 07:45–08:00 candle, completed at 08:00 PH.
+const phPreviousCloseCandleOpen = phDayBoundaryUtc - (15 * 60 * 1000);
 const reference15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
 const completedReference15m = reference15mLoaded && !reference15mLoaded.error
   ? reference15mLoaded.tfCandles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= phReferenceNow)
@@ -3476,6 +3498,32 @@ for (const loaded of loadedTimeframes) {
     // Reuse the completed-candle index already calculated for Confirmed Reversal.
     const latestRSI14 = latestCompletedIndex >= 0
       ? tfRSI14[latestCompletedIndex] : NaN;
+    // RSI14 momentum change compares the last fully closed candle with the
+    // currently forming candle. It does not require a price breakout or
+    // price/RSI divergence. If no live candle is available, report N/A.
+    const latestCandleIndex = tfCandles.length - 1;
+    const latestCandleIsRunning = latestCandleIndex >= 0 &&
+      Number.isFinite(tfCandles[latestCandleIndex].closeTime) &&
+      tfCandles[latestCandleIndex].closeTime > nowMs;
+    const previousClosedRSI14 = latestCompletedIndex >= 0
+      ? tfRSI14[latestCompletedIndex] : NaN;
+    const currentRunningRSI14 = latestCandleIsRunning
+      ? tfRSI14[latestCandleIndex] : NaN;
+    const rsi14ChangeAvailable = Number.isFinite(previousClosedRSI14) &&
+      Number.isFinite(currentRunningRSI14);
+    const rsi14ChangeStatus = !rsi14ChangeAvailable ? 'N/A'
+      : currentRunningRSI14 < previousClosedRSI14 ? 'WEAKENING'
+      : currentRunningRSI14 > previousClosedRSI14 ? 'STRENGTHENING'
+      : 'UNCHANGED';
+    const rsi14Change = {
+      available: rsi14ChangeAvailable,
+      status: rsi14ChangeStatus,
+      previousClosedRSI14: Number.isFinite(previousClosedRSI14) ? previousClosedRSI14 : null,
+      currentRunningRSI14: Number.isFinite(currentRunningRSI14) ? currentRunningRSI14 : null,
+      difference: rsi14ChangeAvailable ? currentRunningRSI14 - previousClosedRSI14 : null,
+      previousClosedTimestamp: latestCompletedIndex >= 0 ? tfCandles[latestCompletedIndex].timestamp : null,
+      currentRunningTimestamp: latestCandleIsRunning ? tfCandles[latestCandleIndex].timestamp : null
+    };
     const rsi14Zone = Number.isFinite(latestRSI14)
       ? latestRSI14 > 50 ? 'ABOVE 50' : latestRSI14 < 50 ? 'BELOW 50' : 'AT 50'
       : 'N/A';
@@ -3526,6 +3574,7 @@ for (const loaded of loadedTimeframes) {
       bullishBreakout,
       bearishBreakout,
       latestRSI14: Number.isFinite(latestRSI14) ? latestRSI14 : null,
+      rsi14Change,
       rsi14Zone,
       ema100CurrentTouch,
       ema100PreviousTouch,
@@ -3545,7 +3594,7 @@ for (const loaded of loadedTimeframes) {
     multiTimeframeAlignment[tf] = {
       mainTrend: null, positionSignal: null, countertrendType: 'N/A', previousClose: null,
       alignment: 'N/A', aligned: null, bullishBreakout: null, bearishBreakout: null,
-      latestRSI14: null, rsi14Zone: 'N/A',
+      latestRSI14: null, rsi14Change: { available: false, status: 'N/A', previousClosedRSI14: null, currentRunningRSI14: null, difference: null, previousClosedTimestamp: null, currentRunningTimestamp: null }, rsi14Zone: 'N/A',
       ema100CurrentTouch: null, ema100PreviousTouch: null,
       ema200CurrentTouch: null, ema200PreviousTouch: null, latestCrossover: null, previousSessionHigh: null, previousSessionLow: null,
       bearishDivergence: { available: false, divergence: false, type: 'bearish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
@@ -5392,6 +5441,25 @@ latestRSI,
           </label>
         ))}
 
+        {([
+          ['15m', rsi14Change15mFilter, setRsi14Change15mFilter],
+          ['2H', rsi14Change2hFilter, setRsi14Change2hFilter],
+          ['4H', rsi14Change4hFilter, setRsi14Change4hFilter],
+          ['1D', rsi14Change1dFilter, setRsi14Change1dFilter],
+          ['1M', rsi14Change1MFilter, setRsi14Change1MFilter]
+        ] as const).map(([tf, value, setter]) => (
+          <label key={`rsi14-change-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
+            <span>{tf} RSI14 Weakening / Strengthening</span>
+            <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+              <option value="all">All results</option>
+              <option value="weakening">RSI14 Weakening</option>
+              <option value="strengthening">RSI14 Strengthening</option>
+              <option value="unchanged">Unchanged</option>
+              <option value="na">N/A — no live RSI data</option>
+            </select>
+          </label>
+        ))}
+
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>Funding Rate</span>
           <select value={fundingRateFilter} onChange={(e) => setFundingRateFilter(e.target.value as typeof fundingRateFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -5594,7 +5662,7 @@ latestRSI,
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Previous 8AM PH Close</th>
-        <th className="px-3 py-2 text-center whitespace-nowrap">2-Day-Lagged 8AM PH Close</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Lagged 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
@@ -5671,6 +5739,19 @@ latestRSI,
                   }>{item.countertrendType ?? 'N/A'}</strong>
                 </div>
                 <div className="border-t border-gray-700 pt-1 mt-0.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-gray-400">RSI14 Weakening / Strengthening</span>
+                    <strong className={
+                      item.rsi14Change?.status === 'WEAKENING' ? 'text-red-400' :
+                      item.rsi14Change?.status === 'STRENGTHENING' ? 'text-green-400' : 'text-gray-500'
+                    }>{item.rsi14Change?.status ?? 'N/A'}</strong>
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    Previous closed: {Number.isFinite(item.rsi14Change?.previousClosedRSI14)
+                      ? Number(item.rsi14Change.previousClosedRSI14).toFixed(2) : 'N/A'}
+                    {' → '}Current running: {Number.isFinite(item.rsi14Change?.currentRunningRSI14)
+                      ? Number(item.rsi14Change.currentRunningRSI14).toFixed(2) : 'N/A'}
+                  </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-gray-400">Bearish Divergence</span>
                     <strong className={item.bearishDivergence?.divergence ? 'text-red-400' : 'text-gray-500'}>
