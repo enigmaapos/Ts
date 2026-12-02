@@ -3546,31 +3546,65 @@ for (const loaded of loadedTimeframes) {
     // Reuse the completed-candle index already calculated for Confirmed Reversal.
     const latestRSI14 = latestCompletedIndex >= 0
       ? tfRSI14[latestCompletedIndex] : NaN;
-    // RSI14 momentum change compares the last fully closed candle with the
-    // currently forming candle. It does not require a price breakout or
-    // price/RSI divergence. If no live candle is available, report N/A.
-    const latestCandleIndex = tfCandles.length - 1;
-    const latestCandleIsRunning = latestCandleIndex >= 0 &&
-      Number.isFinite(tfCandles[latestCandleIndex].closeTime) &&
-      tfCandles[latestCandleIndex].closeTime > nowMs;
-    const previousClosedRSI14 = latestCompletedIndex >= 0
-      ? tfRSI14[latestCompletedIndex] : NaN;
-    const currentRunningRSI14 = latestCandleIsRunning
-      ? tfRSI14[latestCandleIndex] : NaN;
+    // RSI14 momentum change compares the RSI of the actively forming candle
+    // against the RSI of the immediately preceding fully closed candle.
+    // Find candles by their actual time boundaries rather than assuming that
+    // the final array element is always the live candle.
+    let currentRunningCandleIndex = -1;
+    let previousClosedCandleIndex = -1;
+    for (let i = 0; i < tfCandles.length; i++) {
+      const candle = tfCandles[i];
+      if (
+        Number.isFinite(candle.timestamp) &&
+        Number.isFinite(candle.closeTime) &&
+        candle.timestamp <= nowMs &&
+        candle.closeTime > nowMs &&
+        (currentRunningCandleIndex < 0 ||
+          candle.timestamp > tfCandles[currentRunningCandleIndex].timestamp)
+      ) {
+        currentRunningCandleIndex = i;
+      }
+    }
+    if (currentRunningCandleIndex >= 0) {
+      const runningCandleStart = tfCandles[currentRunningCandleIndex].timestamp;
+      for (let i = 0; i < tfCandles.length; i++) {
+        const candle = tfCandles[i];
+        if (
+          Number.isFinite(candle.closeTime) &&
+          candle.closeTime < runningCandleStart &&
+          candle.closeTime <= nowMs &&
+          (previousClosedCandleIndex < 0 ||
+            candle.closeTime > tfCandles[previousClosedCandleIndex].closeTime)
+        ) {
+          previousClosedCandleIndex = i;
+        }
+      }
+    }
+
+    const previousClosedRSI14 = previousClosedCandleIndex >= 0
+      ? tfRSI14[previousClosedCandleIndex] : NaN;
+    const currentRunningRSI14 = currentRunningCandleIndex >= 0
+      ? tfRSI14[currentRunningCandleIndex] : NaN;
     const rsi14ChangeAvailable = Number.isFinite(previousClosedRSI14) &&
       Number.isFinite(currentRunningRSI14);
+    const rsi14Difference = rsi14ChangeAvailable
+      ? currentRunningRSI14 - previousClosedRSI14
+      : null;
+    // Positive change = strengthening; negative change = weakening.
+    // Tiny floating-point differences are treated as unchanged.
+    const RSI14_CHANGE_EPSILON = 1e-8;
     const rsi14ChangeStatus = !rsi14ChangeAvailable ? 'N/A'
-      : currentRunningRSI14 < previousClosedRSI14 ? 'WEAKENING'
-      : currentRunningRSI14 > previousClosedRSI14 ? 'STRENGTHENING'
+      : rsi14Difference > RSI14_CHANGE_EPSILON ? 'STRENGTHENING'
+      : rsi14Difference < -RSI14_CHANGE_EPSILON ? 'WEAKENING'
       : 'UNCHANGED';
     const rsi14Change = {
       available: rsi14ChangeAvailable,
       status: rsi14ChangeStatus,
       previousClosedRSI14: Number.isFinite(previousClosedRSI14) ? previousClosedRSI14 : null,
       currentRunningRSI14: Number.isFinite(currentRunningRSI14) ? currentRunningRSI14 : null,
-      difference: rsi14ChangeAvailable ? currentRunningRSI14 - previousClosedRSI14 : null,
-      previousClosedTimestamp: latestCompletedIndex >= 0 ? tfCandles[latestCompletedIndex].timestamp : null,
-      currentRunningTimestamp: latestCandleIsRunning ? tfCandles[latestCandleIndex].timestamp : null
+      difference: rsi14Difference,
+      previousClosedTimestamp: previousClosedCandleIndex >= 0 ? tfCandles[previousClosedCandleIndex].timestamp : null,
+      currentRunningTimestamp: currentRunningCandleIndex >= 0 ? tfCandles[currentRunningCandleIndex].timestamp : null
     };
     const rsi14Zone = Number.isFinite(latestRSI14)
       ? latestRSI14 > 50 ? 'ABOVE 50' : latestRSI14 < 50 ? 'BELOW 50' : 'AT 50'
@@ -5909,6 +5943,14 @@ latestRSI,
                       ? Number(item.rsi14Change.previousClosedRSI14).toFixed(2) : 'N/A'}
                     {' → '}Current running: {Number.isFinite(item.rsi14Change?.currentRunningRSI14)
                       ? Number(item.rsi14Change.currentRunningRSI14).toFixed(2) : 'N/A'}
+                  </div>
+                  <div className={`text-[10px] font-semibold ${
+                    Number(item.rsi14Change?.difference) > 0 ? 'text-green-400' :
+                    Number(item.rsi14Change?.difference) < 0 ? 'text-red-400' : 'text-gray-400'
+                  }`}>
+                    RSI14 change: {Number.isFinite(item.rsi14Change?.difference)
+                      ? `${Number(item.rsi14Change.difference) > 0 ? '+' : ''}${Number(item.rsi14Change.difference).toFixed(2)}`
+                      : 'N/A'}
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-gray-400">Bearish Divergence</span>
