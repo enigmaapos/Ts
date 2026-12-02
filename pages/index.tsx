@@ -5667,21 +5667,51 @@ latestRSI,
     <div>
       <button
         onClick={() => {
+          // Main Scanner filters
           setSearch('');
           setTrendFilters([]);
           setSignalFilter(null);
           setRsi14Filter('all');
           setPriceChange24hFilter('all');
+          setTodayPhChangeFilter('all');
+          setPh0745CandlePatternFilter('all');
+          setEma14InsideEMA70EMA200Filter('all');
           setFoundationConditionFilter('all');
+          setTradeSetupFilter('all');
+          setFundingRateFilter('all');
+          setMtfAlignmentFilter('all');
+          setMtfTrendDirectionFilter('all');
+          setPreviousDivergence15mFilter('all');
+          setPreviousDivergence2hFilter('all');
+          setPreviousDivergence4hFilter('all');
+          setPreviousDivergence1dFilter('all');
+          setPreviousDivergence1MFilter('all');
+          setRsi14Change15mFilter('all');
+          setRsi14Change2hFilter('all');
+          setRsi14Change4hFilter('all');
+          setRsi14Change1dFilter('all');
+          setRsi14Change1MFilter('all');
           setTouchedEMA200Filter('all');
           setTouchedEMA100Filter('all');
           setTouchedEMA200PreviousFilter('all');
           setTouchedEMA100PreviousFilter('all');
           setEma70200CrossFilter('all');
-          setFundingRateFilter('all');
-          setMtfAlignmentFilter('all');
-          setMtfTrendDirectionFilter('all');
-          setCoinListView('not-favorites');
+
+          // Secondary table filters
+          setEupStageFilter('all');
+          setPossibleReversalTableFilter('all');
+          setConfirmedReversalTableFilter('all');
+          setSrRejectionFilter('all');
+          setDailyReversalFilter('all');
+
+          // Restore all coins and return every table to its first page.
+          setCoinListView('all');
+          setTablePage(0);
+          setPossibleReversalPage(0);
+          setConfirmedReversalPage(0);
+          setSrRejectionPage(0);
+          setZoneTradePage(0);
+          setDailyReversalPage(0);
         }}
         className="px-4 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600"
       >
