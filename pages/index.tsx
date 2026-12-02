@@ -3085,12 +3085,14 @@ const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) =>
   }
 }));
 
-// Daily 08:00 PH reference: the completed 15m candle opening at 07:45 PH.
-// Keep its close fixed for the PH day. Binance kline timestamps are UTC.
+// Fixed two-PH-calendar-day-lagged 08:00 PH reference:
+// On Dec 3, compare live price against the Dec 1 07:45–08:00 PH candle close.
+// The intervening Dec 2 close is deliberately ignored. On Dec 4, the reference
+// advances to Dec 2. Binance kline timestamps are UTC.
 const phReferenceNow = Date.now();
 const phOffsetMs = 8 * 60 * 60 * 1000;
 const phDayBoundaryUtc = Math.floor((phReferenceNow + phOffsetMs) / 86400000) * 86400000 - phOffsetMs;
-const phReferenceCandleOpen = phDayBoundaryUtc - 15 * 60 * 1000;
+const phReferenceCandleOpen = phDayBoundaryUtc - (2 * 86400000) - (15 * 60 * 1000);
 const reference15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
 const completedReference15m = reference15mLoaded && !reference15mLoaded.error
   ? reference15mLoaded.tfCandles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= phReferenceNow)
@@ -5469,7 +5471,7 @@ latestRSI,
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <SortableTh field="currentPrice">Current Price</SortableTh>
-        <th className="px-3 py-2 text-center whitespace-nowrap">8AM PH Previous Close</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">2-Day-Lagged 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
@@ -5668,7 +5670,13 @@ latestRSI,
                     <span className="text-[9px] text-gray-500">
                       Live: {s.ph0800LiveStatus || 'N/A'} · {s.ph0800ConfirmedStatus || 'N/A'}
                     </span>
-                    <span className="text-[9px] text-gray-500">07:45–08:00 AM PH candle close</span>
+                    <span className="text-[9px] text-gray-500">
+                      Reference: {s.ph0800ReferenceTimestamp
+                        ? new Date(s.ph0800ReferenceTimestamp).toLocaleDateString('en-PH', {
+                            timeZone: 'Asia/Manila', month: 'short', day: '2-digit', year: 'numeric'
+                          })
+                        : 'N/A'} · 07:45–08:00 AM PH close
+                    </span>
                   </div>
                 );
               })()}
