@@ -3093,16 +3093,27 @@ const phReferenceNow = Date.now();
 const phOffsetMs = 8 * 60 * 60 * 1000;
 const phDayBoundaryUtc = Math.floor((phReferenceNow + phOffsetMs) / 86400000) * 86400000 - phOffsetMs;
 const phReferenceCandleOpen = phDayBoundaryUtc - (2 * 86400000) - (15 * 60 * 1000);
+const phPreviousCloseCandleOpen = phDayBoundaryUtc - (1 * 86400000) - (15 * 60 * 1000);
 const reference15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
 const completedReference15m = reference15mLoaded && !reference15mLoaded.error
   ? reference15mLoaded.tfCandles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= phReferenceNow)
   : [];
 const ph0800ReferenceCandle = completedReference15m.find(c => c.timestamp === phReferenceCandleOpen) ?? null;
+const phPreviousCloseCandle = completedReference15m.find(c => c.timestamp === phPreviousCloseCandleOpen) ?? null;
 const latestCompleted15mCandle = completedReference15m.length
   ? completedReference15m[completedReference15m.length - 1]
   : null;
 const ph0800ReferenceClose = ph0800ReferenceCandle && Number.isFinite(ph0800ReferenceCandle.close)
   ? ph0800ReferenceCandle.close : null;
+const phPreviousCloseReference = phPreviousCloseCandle && Number.isFinite(phPreviousCloseCandle.close)
+  ? phPreviousCloseCandle.close : null;
+const phPreviousCloseLiveStatus = phPreviousCloseReference === null || !Number.isFinite(currentPrice)
+  ? 'REFERENCE UNAVAILABLE'
+  : currentPrice > phPreviousCloseReference ? 'ABOVE'
+  : currentPrice < phPreviousCloseReference ? 'BELOW' : 'AT REFERENCE';
+const phPreviousCloseChangePercent = phPreviousCloseReference === null || !Number.isFinite(currentPrice) || phPreviousCloseReference === 0
+  ? null
+  : ((currentPrice - phPreviousCloseReference) / phPreviousCloseReference) * 100;
 const ph0800Latest15mClose = latestCompleted15mCandle && Number.isFinite(latestCompleted15mCandle.close)
   ? latestCompleted15mCandle.close : null;
 const ph0800LiveStatus = ph0800ReferenceClose === null || !Number.isFinite(currentPrice)
@@ -4662,6 +4673,10 @@ latestRSI,
 		   currentPrice,
       ph0800ReferenceClose,
       ph0800ReferenceTimestamp: ph0800ReferenceCandle?.timestamp ?? null,
+      phPreviousCloseReference,
+      phPreviousCloseTimestamp: phPreviousCloseCandle?.timestamp ?? null,
+      phPreviousCloseLiveStatus,
+      phPreviousCloseChangePercent,
       ph0800Latest15mClose,
       ph0800LiveStatus,
       ph0800ConfirmedStatus,
@@ -5471,6 +5486,7 @@ latestRSI,
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <SortableTh field="currentPrice">Current Price</SortableTh>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Previous 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">2-Day-Lagged 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
@@ -5650,6 +5666,38 @@ latestRSI,
             </td>
             <td className="px-2 py-2 text-right whitespace-nowrap">
               ${Number(s.currentPrice).toFixed(7)}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[170px]">
+              {(() => {
+                const reference = Number(s.phPreviousCloseReference);
+                const available = s.phPreviousCloseReference !== null &&
+                  s.phPreviousCloseReference !== undefined && Number.isFinite(reference);
+                const change = Number(s.phPreviousCloseChangePercent);
+                const status = s.phPreviousCloseLiveStatus || 'N/A';
+                const color = status === 'ABOVE' ? 'text-green-400'
+                  : status === 'BELOW' ? 'text-red-400' : 'text-gray-400';
+                const changeColor = Number.isFinite(change)
+                  ? change > 0 ? 'text-green-400' : change < 0 ? 'text-red-400' : 'text-gray-400'
+                  : 'text-gray-500';
+                return (
+                  <div className="flex flex-col gap-1 leading-tight">
+                    <strong className="text-white tabular-nums">
+                      {available ? reference.toPrecision(8) : 'N/A'}
+                    </strong>
+                    <span className={`font-bold ${color}`}>{status}</span>
+                    <span className={`text-[10px] font-semibold tabular-nums ${changeColor}`}>
+                      {Number.isFinite(change) ? `${change > 0 ? '+' : ''}${change.toFixed(2)}%` : 'N/A'}
+                    </span>
+                    <span className="text-[9px] text-gray-500">
+                      Reference: {s.phPreviousCloseTimestamp
+                        ? new Date(s.phPreviousCloseTimestamp).toLocaleDateString('en-PH', {
+                            timeZone: 'Asia/Manila', month: 'short', day: '2-digit', year: 'numeric'
+                          })
+                        : 'N/A'} · 07:45–08:00 AM PH close
+                    </span>
+                  </div>
+                );
+              })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[190px]">
               {(() => {
