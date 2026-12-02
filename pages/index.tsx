@@ -1948,6 +1948,11 @@ dailyReversalEnabledRef.current = dailyReversalExpanded;
 const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 'negative' | 'neutral'>('all');
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
+const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [previousDivergence1dFilter, setPreviousDivergence1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [previousDivergence1MFilter, setPreviousDivergence1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [touchedEMA200Filter, setTouchedEMA200Filter] = useState<'all' | 'yes' | 'no'>('all');
 const [touchedEMA100Filter, setTouchedEMA100Filter] = useState<'all' | 'yes' | 'no'>('all');
 const [touchedEMA200PreviousFilter, setTouchedEMA200PreviousFilter] = useState<'all' | 'yes' | 'no'>('all');
@@ -2094,6 +2099,23 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     }
   }
 
+  const previousDivergenceFilters: Array<[string, string]> = [
+    ['15m', previousDivergence15mFilter],
+    ['2h', previousDivergence2hFilter],
+    ['4h', previousDivergence4hFilter],
+    ['1d', previousDivergence1dFilter],
+    ['1M', previousDivergence1MFilter]
+  ];
+  for (const [tf, selected] of previousDivergenceFilters) {
+    if (selected === 'all') continue;
+    const previousDivergence = mtf?.[tf]?.previousSessionDivergence;
+    if (selected === 'na') {
+      if (previousDivergence?.available === true) return false;
+    } else if (previousDivergence?.available !== true || previousDivergence.signal !== selected.toUpperCase()) {
+      return false;
+    }
+  }
+
   if (mtfTrendDirectionFilter !== 'all') {
     const availableTrends = mtfItems.map((item) => item?.mainTrend).filter((trend) => trend === 'bullish' || trend === 'bearish');
     const trendsComplete = availableTrends.length === mtfItems.length;
@@ -2180,7 +2202,9 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   return true;
 }), [
   signals, searchTerm, favorites, coinListView,
-  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, foundationConditionFilter, tradeSetupFilter,
+  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
+  previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+  trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
   ema70200CrossFilter
@@ -2389,7 +2413,9 @@ useEffect(() => {
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, timeframe,
     priceChange24hFilter, todayPhChangeFilter, fundingRateFilter, mtfAlignmentFilter,
-    mtfTrendDirectionFilter, rsi14Filter, touchedEMA200Filter,
+    mtfTrendDirectionFilter, previousDivergence15mFilter, previousDivergence2hFilter,
+    previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+    rsi14Filter, touchedEMA200Filter,
     touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, sortField, sortOrder]);
 
@@ -3266,6 +3292,18 @@ for (const loaded of loadedTimeframes) {
     const divergencePreviousIndexed = completedIndexed.filter(({ c }) =>
       c.timestamp >= divergenceSession.prevSessionStart && c.timestamp < divergenceSession.prevSessionEnd
     );
+    // Previous-closed-session divergence compares the last fully completed
+    // session against the completed session immediately before it.
+    // 1D and 1M divergence use calendar-month sessions; 15m/2h/4h use
+    // their existing timeframe session boundaries.
+    const isMonthlyDivergenceSession = tf === '1d' || tf === '1M';
+    const previousSessionDate = new Date(divergenceSession.prevSessionStart);
+    const divergencePriorSessionStart = isMonthlyDivergenceSession
+      ? Date.UTC(previousSessionDate.getUTCFullYear(), previousSessionDate.getUTCMonth() - 1, 1)
+      : divergenceSession.prevSessionStart - (divergenceSession.sessionStart - divergenceSession.prevSessionStart);
+    const divergencePriorIndexed = completedIndexed.filter(({ c }) =>
+      c.timestamp >= divergencePriorSessionStart && c.timestamp < divergenceSession.prevSessionStart
+    );
 
     const previousSessionLastIndex = divergencePreviousIndexed.length
       ? divergencePreviousIndexed[divergencePreviousIndexed.length - 1].index : -1;
@@ -3385,6 +3423,49 @@ for (const loaded of loadedTimeframes) {
       currentTimestamp: currentLowItem?.c.timestamp ?? null
     };
 
+    const priorSessionHighItem = divergencePriorIndexed.length
+      ? divergencePriorIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
+    const priorSessionLowItem = divergencePriorIndexed.length
+      ? divergencePriorIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
+    const previousClosedSessionHighItem = divergencePreviousIndexed.length
+      ? divergencePreviousIndexed.reduce((best, item) => item.c.high > best.c.high ? item : best) : null;
+    const previousClosedSessionLowItem = divergencePreviousIndexed.length
+      ? divergencePreviousIndexed.reduce((best, item) => item.c.low < best.c.low ? item : best) : null;
+    const priorSessionLastIndex = divergencePriorIndexed.length
+      ? divergencePriorIndexed[divergencePriorIndexed.length - 1].index : -1;
+    const priorSessionRSI = priorSessionLastIndex >= 0 ? tfRSI14[priorSessionLastIndex] : NaN;
+    const previousClosedSessionRSI = previousSessionLastIndex >= 0
+      ? tfRSI14[previousSessionLastIndex] : NaN;
+    const previousSessionDivergenceAvailable = Boolean(
+      divergencePriorIndexed.length && divergencePreviousIndexed.length &&
+      priorSessionHighItem && priorSessionLowItem &&
+      previousClosedSessionHighItem && previousClosedSessionLowItem &&
+      Number.isFinite(priorSessionRSI) && Number.isFinite(previousClosedSessionRSI)
+    );
+    const previousSessionBearishDivergence = previousSessionDivergenceAvailable &&
+      previousClosedSessionHighItem!.c.high > priorSessionHighItem!.c.high &&
+      previousClosedSessionRSI < priorSessionRSI;
+    const previousSessionBullishDivergence = previousSessionDivergenceAvailable &&
+      previousClosedSessionLowItem!.c.low < priorSessionLowItem!.c.low &&
+      previousClosedSessionRSI > priorSessionRSI;
+    const previousSessionDivergence = {
+      available: previousSessionDivergenceAvailable,
+      bearish: previousSessionBearishDivergence,
+      bullish: previousSessionBullishDivergence,
+      signal: !previousSessionDivergenceAvailable ? 'N/A'
+        : previousSessionBearishDivergence && previousSessionBullishDivergence ? 'BOTH'
+        : previousSessionBearishDivergence ? 'BEARISH'
+        : previousSessionBullishDivergence ? 'BULLISH' : 'NONE',
+      previousSessionHigh: previousClosedSessionHighItem?.c.high ?? null,
+      priorSessionHigh: priorSessionHighItem?.c.high ?? null,
+      previousSessionLow: previousClosedSessionLowItem?.c.low ?? null,
+      priorSessionLow: priorSessionLowItem?.c.low ?? null,
+      previousSessionRSI: Number.isFinite(previousClosedSessionRSI) ? previousClosedSessionRSI : null,
+      priorSessionRSI: Number.isFinite(priorSessionRSI) ? priorSessionRSI : null,
+      previousSessionTimestamp: divergencePreviousIndexed.at(-1)?.c.timestamp ?? null,
+      priorSessionTimestamp: divergencePriorIndexed.at(-1)?.c.timestamp ?? null
+    };
+
     const bullishBreakout = currentSessionHigh !== null && previousSessionHigh !== null
       ? currentSessionHigh > previousSessionHigh : null;
     const bearishBreakout = currentSessionLow !== null && previousSessionLow !== null
@@ -3453,6 +3534,7 @@ for (const loaded of loadedTimeframes) {
       previousSessionLow,
       bearishDivergence,
       bullishDivergence,
+      previousSessionDivergence,
       possibleReversal,
       confirmedReversal
     };
@@ -3466,6 +3548,7 @@ for (const loaded of loadedTimeframes) {
       ema200CurrentTouch: null, ema200PreviousTouch: null, latestCrossover: null, previousSessionHigh: null, previousSessionLow: null,
       bearishDivergence: { available: false, divergence: false, type: 'bearish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       bullishDivergence: { available: false, divergence: false, type: 'bullish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
+      previousSessionDivergence: { available: false, bearish: false, bullish: false, signal: 'N/A', previousSessionHigh: null, priorSessionHigh: null, previousSessionLow: null, priorSessionLow: null, previousSessionRSI: null, priorSessionRSI: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
       confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
     };
@@ -5287,6 +5370,26 @@ latestRSI,
           </select>
         </label>
 
+        {([
+          ['15m', previousDivergence15mFilter, setPreviousDivergence15mFilter],
+          ['2H', previousDivergence2hFilter, setPreviousDivergence2hFilter],
+          ['4H', previousDivergence4hFilter, setPreviousDivergence4hFilter],
+          ['1D', previousDivergence1dFilter, setPreviousDivergence1dFilter],
+          ['1M', previousDivergence1MFilter, setPreviousDivergence1MFilter]
+        ] as const).map(([tf, value, setter]) => (
+          <label key={`previous-divergence-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
+            <span>{tf} Previous Closed Session Divergence</span>
+            <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+              <option value="all">All results</option>
+              <option value="bullish">Bullish divergence</option>
+              <option value="bearish">Bearish divergence</option>
+              <option value="both">Both directions</option>
+              <option value="none">No divergence</option>
+              <option value="na">N/A — insufficient data</option>
+            </select>
+          </label>
+        ))}
+
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>Funding Rate</span>
           <select value={fundingRateFilter} onChange={(e) => setFundingRateFilter(e.target.value as typeof fundingRateFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -5593,6 +5696,25 @@ latestRSI,
                     </div>
                   )}
                 </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-gray-400">Previous Closed Session Divergence</span>
+                  <strong className={
+                    item.previousSessionDivergence?.signal === 'BEARISH' ? 'text-red-400' :
+                    item.previousSessionDivergence?.signal === 'BULLISH' ? 'text-green-400' :
+                    item.previousSessionDivergence?.signal === 'BOTH' ? 'text-yellow-300' : 'text-gray-500'
+                  }>
+                    {item.previousSessionDivergence?.available === false
+                      ? 'N/A'
+                      : item.previousSessionDivergence?.signal ?? 'N/A'}
+                  </strong>
+                </div>
+                {item.previousSessionDivergence?.available && item.previousSessionDivergence.signal !== 'NONE' && (
+                  <div className="text-[10px] text-gray-400">
+                    High: {Number(item.previousSessionDivergence.priorSessionHigh).toPrecision(7)} → {Number(item.previousSessionDivergence.previousSessionHigh).toPrecision(7)}
+                    {' | '}Low: {Number(item.previousSessionDivergence.priorSessionLow).toPrecision(7)} → {Number(item.previousSessionDivergence.previousSessionLow).toPrecision(7)}
+                    {' | '}RSI: {Number(item.previousSessionDivergence.priorSessionRSI).toFixed(2)} → {Number(item.previousSessionDivergence.previousSessionRSI).toFixed(2)}
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <span className="text-gray-400">Trend Alignment</span>
                   <strong className={alignmentClass}>{item.alignment}</strong>
