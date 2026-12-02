@@ -3085,6 +3085,43 @@ const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) =>
   }
 }));
 
+// Daily 08:00 PH reference: the completed 15m candle opening at 07:45 PH.
+// Keep its close fixed for the PH day. Binance kline timestamps are UTC.
+const phReferenceNow = Date.now();
+const phOffsetMs = 8 * 60 * 60 * 1000;
+const phDayBoundaryUtc = Math.floor((phReferenceNow + phOffsetMs) / 86400000) * 86400000 - phOffsetMs;
+const phReferenceCandleOpen = phDayBoundaryUtc - 15 * 60 * 1000;
+const reference15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
+const completedReference15m = reference15mLoaded && !reference15mLoaded.error
+  ? reference15mLoaded.tfCandles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= phReferenceNow)
+  : [];
+const ph0800ReferenceCandle = completedReference15m.find(c => c.timestamp === phReferenceCandleOpen) ?? null;
+const latestCompleted15mCandle = completedReference15m.length
+  ? completedReference15m[completedReference15m.length - 1]
+  : null;
+const ph0800ReferenceClose = ph0800ReferenceCandle && Number.isFinite(ph0800ReferenceCandle.close)
+  ? ph0800ReferenceCandle.close : null;
+const ph0800Latest15mClose = latestCompleted15mCandle && Number.isFinite(latestCompleted15mCandle.close)
+  ? latestCompleted15mCandle.close : null;
+const ph0800LiveStatus = ph0800ReferenceClose === null || !Number.isFinite(currentPrice)
+  ? 'REFERENCE UNAVAILABLE'
+  : currentPrice > ph0800ReferenceClose ? 'ABOVE'
+  : currentPrice < ph0800ReferenceClose ? 'BELOW' : 'AT REFERENCE';
+const ph0800ConfirmedStatus = ph0800ReferenceClose === null || ph0800Latest15mClose === null
+  ? 'NOT CONFIRMED'
+  : ph0800Latest15mClose > ph0800ReferenceClose ? '15M CLOSE ABOVE'
+  : ph0800Latest15mClose < ph0800ReferenceClose ? '15M CLOSE BELOW'
+  : '15M CLOSE AT LEVEL';
+const ph0800BreakStatus = ph0800ReferenceClose === null || !Number.isFinite(currentPrice)
+  ? 'N/A'
+  : currentPrice > ph0800ReferenceClose && ph0800Latest15mClose !== null && ph0800Latest15mClose <= ph0800ReferenceClose
+    ? 'LIVE BREAKOUT — NOT CONFIRMED'
+    : currentPrice < ph0800ReferenceClose && ph0800Latest15mClose !== null && ph0800Latest15mClose >= ph0800ReferenceClose
+      ? 'LIVE BREAKDOWN — NOT CONFIRMED'
+      : ph0800ConfirmedStatus === '15M CLOSE ABOVE' ? 'ABOVE — 15M CONFIRMED'
+      : ph0800ConfirmedStatus === '15M CLOSE BELOW' ? 'BELOW — 15M CONFIRMED'
+      : ph0800LiveStatus;
+
 
 const accumulationSensitivity = 50;
 const accumulation15mLoaded = loadedTimeframes.find(x => x.tf === '15m');
@@ -4621,6 +4658,12 @@ latestRSI,
 		hasBullishEngulfing,
 		hasBearishEngulfing,
 		   currentPrice,
+      ph0800ReferenceClose,
+      ph0800ReferenceTimestamp: ph0800ReferenceCandle?.timestamp ?? null,
+      ph0800Latest15mClose,
+      ph0800LiveStatus,
+      ph0800ConfirmedStatus,
+      ph0800BreakStatus,
       price24hAgo,
       priceChangePercent,
       todayChangePercent,
@@ -5426,6 +5469,7 @@ latestRSI,
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <SortableTh field="currentPrice">Current Price</SortableTh>
+        <th className="px-3 py-2 text-center whitespace-nowrap">8AM PH Previous Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
@@ -5604,6 +5648,30 @@ latestRSI,
             </td>
             <td className="px-2 py-2 text-right whitespace-nowrap">
               ${Number(s.currentPrice).toFixed(7)}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[190px]">
+              {(() => {
+                const reference = Number(s.ph0800ReferenceClose);
+                const available = s.ph0800ReferenceClose !== null &&
+                  s.ph0800ReferenceClose !== undefined && Number.isFinite(reference);
+                const status = s.ph0800BreakStatus || 'N/A';
+                const color = status.includes('BREAKOUT') || status.includes('ABOVE')
+                  ? 'text-green-400'
+                  : status.includes('BREAKDOWN') || status.includes('BELOW')
+                    ? 'text-red-400' : 'text-gray-400';
+                return (
+                  <div className="flex flex-col gap-1 leading-tight">
+                    <strong className="text-white tabular-nums">
+                      {available ? reference.toPrecision(8) : 'N/A'}
+                    </strong>
+                    <span className={`font-bold ${color}`}>{status}</span>
+                    <span className="text-[9px] text-gray-500">
+                      Live: {s.ph0800LiveStatus || 'N/A'} · {s.ph0800ConfirmedStatus || 'N/A'}
+                    </span>
+                    <span className="text-[9px] text-gray-500">07:45–08:00 AM PH candle close</span>
+                  </div>
+                );
+              })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[155px]">
               {(() => {
