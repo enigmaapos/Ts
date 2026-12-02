@@ -1921,6 +1921,7 @@ const openBinanceChart = (symbol: string) => {
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
+const [ph0745CandlePatternFilter, setPh0745CandlePatternFilter] = useState<'all' | 'DOJI' | 'SPINNING TOP' | 'BULLISH CANDLE' | 'BEARISH CANDLE' | 'NO DATA'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
 const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
@@ -2160,6 +2161,10 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (priceChange24hFilter === 'green' && change <= 0) return false;
     if (priceChange24hFilter === 'red' && change >= 0) return false;
   }
+
+  // 07:45–08:00 AM PH candle-pattern filter is independent from all price filters.
+  if (ph0745CandlePatternFilter !== 'all' &&
+      s.ph0745CandlePattern !== ph0745CandlePatternFilter) return false;
 
   // Today PH color filter is independent from the rolling 24h price-change filter.
   if (todayPhChangeFilter !== 'all') {
@@ -3152,6 +3157,32 @@ const completedReference15m = reference15mLoaded && !reference15mLoaded.error
   : [];
 const ph0800ReferenceCandle = completedReference15m.find(c => c.timestamp === phReferenceCandleOpen) ?? null;
 const phPreviousCloseCandle = completedReference15m.find(c => c.timestamp === phPreviousCloseCandleOpen) ?? null;
+
+// Classify only the fully closed 07:45–08:00 AM PH 15m candle.
+// Body-to-range thresholds: <=10% Doji; >10% to <=30% Spinning Top;
+// larger bodies are directional bullish/bearish candles.
+const ph0745CandleBodyPercent = phPreviousCloseCandle &&
+  Number.isFinite(phPreviousCloseCandle.open) &&
+  Number.isFinite(phPreviousCloseCandle.close) &&
+  Number.isFinite(phPreviousCloseCandle.high) &&
+  Number.isFinite(phPreviousCloseCandle.low) &&
+  phPreviousCloseCandle.high > phPreviousCloseCandle.low
+    ? (Math.abs(phPreviousCloseCandle.close - phPreviousCloseCandle.open) /
+        (phPreviousCloseCandle.high - phPreviousCloseCandle.low)) * 100
+    : null;
+const ph0745CandlePattern =
+  !phPreviousCloseCandle || ph0745CandleBodyPercent === null
+    ? 'NO DATA'
+    : ph0745CandleBodyPercent <= 10
+      ? 'DOJI'
+      : ph0745CandleBodyPercent <= 30
+        ? 'SPINNING TOP'
+        : phPreviousCloseCandle.close > phPreviousCloseCandle.open
+          ? 'BULLISH CANDLE'
+          : phPreviousCloseCandle.close < phPreviousCloseCandle.open
+            ? 'BEARISH CANDLE'
+            : 'DOJI';
+
 const latestCompleted15mCandle = completedReference15m.length
   ? completedReference15m[completedReference15m.length - 1]
   : null;
@@ -4811,6 +4842,8 @@ latestRSI,
       ph0800ReferenceTimestamp: ph0800ReferenceCandle?.timestamp ?? null,
       phPreviousCloseReference,
       phPreviousCloseTimestamp: phPreviousCloseCandle?.timestamp ?? null,
+      ph0745CandlePattern,
+      ph0745CandleBodyPercent,
       phPreviousCloseLiveStatus,
       phPreviousCloseChangePercent,
       ph0800Latest15mClose,
@@ -5244,6 +5277,57 @@ latestRSI,
       <p className="text-xs text-gray-500 mt-1">Filters coins using Today PH (%) from PH midnight. This is separate from the 24H Price Change filter. Tap the active color again to show all.</p>
     </div>
 
+    {/* 🇵🇭 07:45–08:00 AM PH Previous Closed Candle Pattern Filter */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">🇵🇭 07:45–08:00 AM PH Previous Closed Candle Pattern:</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All'],
+          ['DOJI', 'Doji'],
+          ['SPINNING TOP', 'Spinning Top'],
+          ['BULLISH CANDLE', 'Bullish'],
+          ['BEARISH CANDLE', 'Bearish'],
+          ['NO DATA', 'No Data'],
+        ] as const).map(([value, label]) => {
+          const count = value === 'all'
+            ? signals.length
+            : signals.filter((item) => item.ph0745CandlePattern === value).length;
+          const active = ph0745CandlePatternFilter === value;
+          const tone = value === 'DOJI' ? 'yellow'
+            : value === 'SPINNING TOP' ? 'blue'
+            : value === 'BULLISH CANDLE' ? 'green'
+            : value === 'BEARISH CANDLE' ? 'red'
+            : value === 'NO DATA' ? 'gray' : 'indigo';
+          const activeClass = tone === 'yellow' ? 'bg-yellow-600 text-white border-yellow-400'
+            : tone === 'blue' ? 'bg-blue-600 text-white border-blue-400'
+            : tone === 'green' ? 'bg-green-600 text-white border-green-400'
+            : tone === 'red' ? 'bg-red-600 text-white border-red-400'
+            : tone === 'gray' ? 'bg-gray-600 text-white border-gray-400'
+            : 'bg-indigo-600 text-white border-indigo-400';
+          const inactiveClass = tone === 'yellow' ? 'bg-gray-800 text-yellow-300 border-yellow-700 hover:bg-gray-700'
+            : tone === 'blue' ? 'bg-gray-800 text-blue-300 border-blue-700 hover:bg-gray-700'
+            : tone === 'green' ? 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'
+            : tone === 'red' ? 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'
+            : tone === 'gray' ? 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
+            : 'bg-gray-800 text-indigo-300 border-indigo-700 hover:bg-gray-700';
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setPh0745CandlePatternFilter(value)}
+              aria-pressed={active}
+              className={`px-3 py-1.5 rounded border font-semibold transition-colors ${active ? activeClass : inactiveClass}`}
+            >
+              {label} ({count})
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-gray-500 mt-1">
+        Uses only the fully closed 07:45–08:00 AM Philippine-time 15m candle. Doji body is ≤10% of the candle range; Spinning Top is &gt;10% to ≤30%. This filter is independent of other scanner filters.
+      </p>
+    </div>
+
     {/* 🧭 15m Trade Setup Filter */}
     <div>
       <p className="text-gray-400 mb-2 font-semibold">🧭 15m Possible Pullback:</p>
@@ -5656,12 +5740,13 @@ latestRSI,
 </div>
 
 <div className="overflow-auto max-h-[80vh] border border-gray-700 rounded">
-  <table className="w-full text-[11px] border-collapse min-w-[1660px]">
+  <table className="w-full text-[11px] border-collapse min-w-[1830px]">
     <thead className="bg-gray-800 text-yellow-300 sticky top-0 z-20">
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Previous 8AM PH Close</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">07:45–08:00 PH Candle Pattern</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Lagged 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
@@ -5901,6 +5986,33 @@ latestRSI,
                             timeZone: 'Asia/Manila', month: 'short', day: '2-digit', year: 'numeric'
                           })
                         : 'N/A'} · 07:45–08:00 AM PH close
+                    </span>
+                  </div>
+                );
+              })()}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[170px]">
+              {(() => {
+                const pattern = s.ph0745CandlePattern || 'NO DATA';
+                const color = pattern === 'DOJI' ? 'text-yellow-300'
+                  : pattern === 'SPINNING TOP' ? 'text-blue-300'
+                  : pattern === 'BULLISH CANDLE' ? 'text-green-400'
+                  : pattern === 'BEARISH CANDLE' ? 'text-red-400'
+                  : 'text-gray-500';
+                const bodyPercent = Number(s.ph0745CandleBodyPercent);
+                return (
+                  <div className="flex flex-col gap-1 leading-tight">
+                    <strong className={`font-bold ${color}`}>{pattern}</strong>
+                    <span className="text-[10px] text-gray-400 tabular-nums">
+                      Body: {Number.isFinite(bodyPercent) ? `${bodyPercent.toFixed(2)}%` : 'N/A'}
+                    </span>
+                    <span className="text-[9px] text-gray-500">
+                      {s.phPreviousCloseTimestamp
+                        ? new Date(s.phPreviousCloseTimestamp).toLocaleString('en-PH', {
+                            timeZone: 'Asia/Manila', month: 'short', day: '2-digit',
+                            hour: '2-digit', minute: '2-digit', hour12: true
+                          })
+                        : 'Awaiting completed candle'}
                     </span>
                   </div>
                 );
