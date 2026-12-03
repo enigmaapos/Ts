@@ -2048,6 +2048,7 @@ const openBinanceChart = (symbol: string) => {
 
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
+const [msiFilter, setMsiFilter] = useState<'all' | 'strong-bullish' | 'bullish' | 'neutral' | 'bearish' | 'strong-bearish'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
 const [previous8amPhCloseFilter, setPrevious8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
 const [lagged8amPhCloseFilter, setLagged8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
@@ -2293,6 +2294,16 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (priceChange24hFilter === 'red' && change >= 0) return false;
   }
 
+  // MSI filter uses the scanner's existing eight-category Market Sentiment Index.
+  if (msiFilter !== 'all') {
+    const classification = calculateCoinMSI(s).classification;
+    const expected = ({
+      'strong-bullish': 'STRONG BULLISH', bullish: 'BULLISH', neutral: 'NEUTRAL',
+      bearish: 'BEARISH', 'strong-bearish': 'STRONG BEARISH'
+    } as const)[msiFilter];
+    if (classification !== expected) return false;
+  }
+
   // Previous 8AM PH Close filter compares the live/current price against the
   // fixed close of the previous completed 07:45–08:00 AM PH candle.
   // The reference does not roll forward during the active 8AM–8AM PH session.
@@ -2397,7 +2408,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   signals, searchTerm, favorites, coinListView,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-  trendFilters, signalFilter, priceChange24hFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
+  trendFilters, signalFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
   ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
@@ -5475,6 +5486,23 @@ latestRSI,
       <p className="text-[10px] text-gray-500 mt-2">Trend is based on the selected scanner timeframe. Recovery and pullback are countertrend classifications, not confirmed reversals.</p>
     </div>
 
+    {/* MSI classification filter */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">Market Sentiment Index (MSI) Filter:</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All MSI'], ['strong-bullish', '🟢 Strong Bullish'], ['bullish', 'Bullish'],
+          ['neutral', '🟡 Neutral'], ['bearish', 'Bearish'], ['strong-bearish', '🔴 Strong Bearish']
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" onClick={() => setMsiFilter(current => current === value ? 'all' : value)}
+            className={`px-3 py-1.5 rounded border text-xs font-semibold transition-colors ${msiFilter === value ? 'bg-cyan-700 text-white border-cyan-400' : 'bg-gray-800 text-gray-200 border-gray-600 hover:bg-gray-700'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-500 mt-1">Filters by each coin's existing MSI classification. Tap the active classification again to show all.</p>
+    </div>
+
     {/* 🟢🔴 24H Price Change Color Filter */}
     <div>
       <p className="text-gray-400 mb-2 font-semibold">24H Price Change — Green / Red:</p>
@@ -5952,6 +5980,7 @@ latestRSI,
           setSignalFilter(null);
           setRsi14Filter('all');
           setPriceChange24hFilter('all');
+          setMsiFilter('all');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
@@ -6189,13 +6218,13 @@ latestRSI,
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">MSI</th>
         <SortableTh field="currentPrice">Current Price</SortableTh>
+        <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Previous 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">07:45–08:00 PH Candle Pattern</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Lagged 8AM PH Close</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Support</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">4H Major Resistance</th>
         <SortableTh field="fundingRate">Funding Fee (%)</SortableTh>
-        <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Today PH (%)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Condition</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Breakout Status</th>
@@ -6422,6 +6451,9 @@ latestRSI,
             <td className="px-2 py-2 text-right whitespace-nowrap">
               ${Number(s.currentPrice).toFixed(7)}
             </td>
+            <td className="px-2 py-2 text-center whitespace-nowrap">
+              <PriceChangePercent percent={s.priceChangePercent} />
+            </td>
             <td className="px-2 py-2 text-center align-top min-w-[170px]">
               {(() => {
                 const reference = Number(s.phPreviousCloseReference);
@@ -6551,9 +6583,6 @@ latestRSI,
               {Number.isFinite(fundingRates[s.symbol])
                 ? `${fundingRates[s.symbol] > 0 ? '+' : ''}${(fundingRates[s.symbol] * 100).toFixed(4)}%`
                 : 'N/A'}
-            </td>
-            <td className="px-2 py-2 text-center whitespace-nowrap">
-              <PriceChangePercent percent={s.priceChangePercent} />
             </td>
             <td className="px-2 py-2 text-center whitespace-nowrap">
               {(() => {
