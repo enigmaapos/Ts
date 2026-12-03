@@ -3106,6 +3106,98 @@ useEffect(() => {
   previousMarketMSIRef.current = current;
 }, [overallMarketMSI]);
 
+
+// Multi-timeframe market transition monitor. Reuses each coin's existing
+// multiTimeframeAlignment values; no additional candle/API requests are made.
+type TimeframeMarketState = {
+  timeframe: string;
+  bullishPercent: number | null;
+  bearishPercent: number | null;
+  bullishCount: number;
+  bearishCount: number;
+  availableCoins: number;
+  classification: string;
+  rsiStrength: string;
+};
+const timeframeMarketSnapshot = useMemo(() => {
+  const timeframes = ['2h', '4h', '1d'];
+  const result: Record<string, TimeframeMarketState> = {};
+  for (const timeframe of timeframes) {
+    let bullishCount = 0;
+    let bearishCount = 0;
+    let strengthening = 0;
+    let weakening = 0;
+    for (const signal of signals as any[]) {
+      const item = signal?.multiTimeframeAlignment?.[timeframe];
+      const trend = String(item?.mainTrend ?? '').toLowerCase();
+      if (trend === 'bullish') bullishCount++;
+      else if (trend === 'bearish') bearishCount++;
+      const rsiStatus = String(item?.rsi14Change?.status ?? '').toUpperCase();
+      if (rsiStatus === 'STRENGTHENING') strengthening++;
+      else if (rsiStatus === 'WEAKENING') weakening++;
+    }
+    const availableCoins = bullishCount + bearishCount;
+    const bullishPercent = availableCoins ? bullishCount / availableCoins * 100 : null;
+    const bearishPercent = availableCoins ? bearishCount / availableCoins * 100 : null;
+    let classification = 'INSUFFICIENT DATA';
+    if (availableCoins >= 3) {
+      if (bullishPercent! >= 55) classification = 'BULLISH';
+      else if (bearishPercent! >= 55) classification = 'BEARISH';
+      else classification = 'MIXED';
+    }
+    result[timeframe] = {
+      timeframe, bullishPercent, bearishPercent, bullishCount, bearishCount,
+      availableCoins, classification,
+      rsiStrength: strengthening > weakening ? 'RSI STRENGTHENING'
+        : weakening > strengthening ? 'RSI WEAKENING' : 'RSI MIXED'
+    };
+  }
+  return result;
+}, [signals]);
+
+type TimeframeTransitionRow = TimeframeMarketState & {
+  previousClassification: string;
+  change: string;
+  bullishDelta: number | null;
+  bearishDelta: number | null;
+};
+const [timeframeTransitions, setTimeframeTransitions] = useState<TimeframeTransitionRow[]>([]);
+const previousTimeframeSnapshotRef = useRef<Record<string, TimeframeMarketState> | null>(null);
+
+useEffect(() => {
+  const previous = previousTimeframeSnapshotRef.current;
+  const rows = ['2h', '4h', '1d'].map((timeframe) => {
+    const current = timeframeMarketSnapshot[timeframe];
+    const prior = previous?.[timeframe];
+    const bullishDelta = prior?.bullishPercent != null && current.bullishPercent != null
+      ? current.bullishPercent - prior.bullishPercent : null;
+    const bearishDelta = prior?.bearishPercent != null && current.bearishPercent != null
+      ? current.bearishPercent - prior.bearishPercent : null;
+    let change = 'BASELINE — WAITING FOR NEXT SNAPSHOT';
+    if (prior && current.classification !== 'INSUFFICIENT DATA') {
+      if (prior.classification !== current.classification &&
+          (current.classification === 'BULLISH' || current.classification === 'BEARISH')) {
+        change = `${current.classification} REGIME SHIFT`;
+      } else if ((bullishDelta ?? 0) <= -3 || (bearishDelta ?? 0) >= 3) {
+        change = 'BEARISH PRESSURE INCREASING';
+      } else if ((bullishDelta ?? 0) >= 3 || (bearishDelta ?? 0) <= -3) {
+        change = 'BULLISH PRESSURE INCREASING';
+      } else {
+        change = 'NO SIGNIFICANT SHIFT';
+      }
+    }
+    return {
+      ...current,
+      previousClassification: prior?.classification ?? '—',
+      change,
+      bullishDelta,
+      bearishDelta
+    };
+  });
+  setTimeframeTransitions(rows);
+  previousTimeframeSnapshotRef.current = timeframeMarketSnapshot;
+}, [timeframeMarketSnapshot]);
+
 // Dashboard counts intentionally use the complete analyzed signal set,
 // independently of the table filters and pagination.
 const foundationCounts = useMemo(() => signals.reduce((counts: any, signal: any) => {
@@ -6399,6 +6491,34 @@ latestRSI,
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish change</div><div className={`font-semibold ${marketTransition.bearishDelta === null ? 'text-gray-400' : marketTransition.bearishDelta >= 0 ? 'text-red-400' : 'text-green-400'}`}>{marketTransition.bearishDelta === null ? '—' : `${marketTransition.bearishDelta > 0 ? '+' : ''}${marketTransition.bearishDelta.toFixed(1)} pp`}</div></div>
   </div>
   <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
+</div>
+
+{/* Multi-timeframe market transition view — existing 2H, 4H and 1D signal fields only. */}
+<div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
+  <div className="flex items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
+    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">2H / 4H / 1D</span>
+  </div>
+  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. Breadth is calculated from analyzed coins with a valid timeframe trend.</div>
+  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+    {timeframeTransitions.map((item) => (
+      <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
+        <div className="flex justify-between items-center mb-2">
+          <span className="text-white font-bold text-sm">{item.timeframe.toUpperCase()}</span>
+          <span className={`text-[10px] font-semibold ${item.classification === 'BULLISH' ? 'text-green-400' : item.classification === 'BEARISH' ? 'text-red-400' : 'text-yellow-300'}`}>{item.classification}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div><div className="text-gray-400">Bullish breadth</div><div className="text-green-400 font-semibold">{item.bullishPercent === null ? '—' : `${item.bullishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Bearish breadth</div><div className="text-red-400 font-semibold">{item.bearishPercent === null ? '—' : `${item.bearishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Coins counted</div><div className="text-white">{item.availableCoins}</div></div>
+          <div><div className="text-gray-400">RSI momentum</div><div className="text-white">{item.rsiStrength}</div></div>
+        </div>
+        <div className={`text-[11px] font-semibold mt-3 ${item.change.includes('BEARISH') ? 'text-red-300' : item.change.includes('BULLISH') ? 'text-green-300' : 'text-gray-300'}`}>{item.change}</div>
+        <div className="text-[10px] text-gray-500 mt-1">Previous: {item.previousClassification}</div>
+      </div>
+    ))}
+  </div>
+  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 2H can shift before 4H; 4H provides a stronger structural warning; 1D indicates broader regime alignment. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner currently uses 1H candles for accumulation only, so 1H is not shown as a full market-trend timeframe.</div>
 </div>
 
 {/* 🔸 Volume Color Summary */}
