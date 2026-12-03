@@ -696,16 +696,70 @@ type MSIResult = {
   neutralVotes: number;
   availableCategories: number;
   directionalVotes: number;
-  bullishPercent: number | null;
-  bearishPercent: number | null;
+  bullishPercent: number | null; // Share of ALL available categories, including neutral.
+  bearishPercent: number | null; // Share of ALL available categories, including neutral.
+  directionalAgreement: number | null; // Bullish share of directional votes only.
+  dataCoverage: number; // Available categories / 12.
+  eligibleCoins: number; // Coins meeting minimum coverage and directional-evidence requirements.
   score: number | null;
   classification: 'STRONG BULLISH' | 'BULLISH' | 'NEUTRAL' | 'BEARISH' | 'STRONG BEARISH' | 'INSUFFICIENT DATA';
 };
 
+const MSI_CATEGORY_COUNT = 12;
+const MSI_MIN_CATEGORIES = 6;
+const MSI_MIN_DIRECTIONAL_VOTES = 3;
+
 /**
- * Market Sentiment Index: one vote per independent category, using existing scanner data only.
- * A category can contribute at most one bullish, bearish, or neutral vote.
- * Missing/unavailable categories are omitted from the vote denominator.
+ * Classification is deliberately conservative:
+ * - Neutral votes remain in the denominator.
+ * - At least half of the categories must be available (minimum 6/12).
+ * - At least 3 directional votes are required.
+ * - Strong labels require at least 8 available categories, >=60% of ALL
+ *   available categories in one direction, and >=75% directional agreement.
+ * - Regular labels require >=45% of ALL available categories in one direction
+ *   and >=60% directional agreement.
+ */
+function classifyMSI(
+  bullishVotes: number,
+  bearishVotes: number,
+  availableCategories: number
+): Pick<MSIResult, 'bullishPercent' | 'bearishPercent' | 'directionalAgreement' | 'dataCoverage' | 'score' | 'classification'> {
+  const directionalVotes = bullishVotes + bearishVotes;
+  const bullishPercent = availableCategories > 0 ? bullishVotes / availableCategories * 100 : null;
+  const bearishPercent = availableCategories > 0 ? bearishVotes / availableCategories * 100 : null;
+  const directionalAgreement = directionalVotes > 0 ? bullishVotes / directionalVotes * 100 : null;
+  const dataCoverage = availableCategories / MSI_CATEGORY_COUNT;
+
+  let classification: MSIResult['classification'] = 'INSUFFICIENT DATA';
+  if (availableCategories >= MSI_MIN_CATEGORIES && directionalVotes >= MSI_MIN_DIRECTIONAL_VOTES) {
+    const strongCoverage = availableCategories >= 8;
+    if (strongCoverage && bullishPercent! >= 60 && directionalAgreement! >= 75) {
+      classification = 'STRONG BULLISH';
+    } else if (strongCoverage && bearishPercent! >= 60 && directionalAgreement! <= 25) {
+      classification = 'STRONG BEARISH';
+    } else if (bullishPercent! >= 45 && directionalAgreement! >= 60) {
+      classification = 'BULLISH';
+    } else if (bearishPercent! >= 45 && directionalAgreement! <= 40) {
+      classification = 'BEARISH';
+    } else {
+      classification = 'NEUTRAL';
+    }
+  }
+
+  return {
+    bullishPercent,
+    bearishPercent,
+    directionalAgreement,
+    dataCoverage,
+    score: bullishPercent,
+    classification
+  };
+}
+
+/**
+ * Market Sentiment Index: one vote per existing independent category.
+ * No new indicators, API calls, or candle requests are introduced here.
+ * Missing categories are excluded; neutral categories remain in the denominator.
  */
 function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   const votes: MSIVote[] = [];
@@ -721,10 +775,10 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
     return value === 'bullish' ? 'bullish' : value === 'bearish' ? 'bearish' : null;
   };
 
-  // 1. Primary trend: one vote from the scanner's selected-timeframe trend.
+  // 1. Primary trend.
   votes.push(trendVote(signal?.mainTrend?.trend));
 
-  // 2. Multi-timeframe consensus: all available timeframes resolve to ONE category vote.
+  // 2. Multi-timeframe consensus: one vote across all available timeframes.
   const timeframeItems = ['15m', '2h', '4h', '1d', '1M']
     .map(tf => signal?.multiTimeframeAlignment?.[tf])
     .filter(item => item && item.mainTrend != null);
@@ -734,7 +788,7 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
     votes.push(bull > bear ? 'bullish' : bear > bull ? 'bearish' : 'neutral');
   } else votes.push(null);
 
-  // 3. Previous completed DAILY candle direction (not the live/rolling 24h ticker).
+  // 3. Previous completed DAILY candle direction.
   const dailyClose = String(signal?.multiTimeframeAlignment?.['1d']?.previousClose ?? '').toLowerCase();
   votes.push(dailyClose === 'green' ? 'bullish' : dailyClose === 'red' ? 'bearish' : dailyClose === 'neutral' ? 'neutral' : null);
 
@@ -743,10 +797,10 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   const change24h = rawChange24h == null || rawChange24h === '' ? Number.NaN : Number(rawChange24h);
   votes.push(Number.isFinite(change24h) ? (change24h > 0 ? 'bullish' : change24h < 0 ? 'bearish' : 'neutral') : null);
 
-  // 5. Breakout category: one vote regardless of the number of breakout observations.
+  // 5. Breakout category.
   addBooleanVote(signal?.bullishBreakout, signal?.bearishBreakout);
 
-  // 6. Divergence category: one vote; conflicting bullish and bearish divergence is neutral.
+  // 6. Divergence category.
   const bullishDiv = signal?.bullishDivergence?.divergence === true;
   const bearishDiv = signal?.bearishDivergence?.divergence === true;
   if (signal?.bullishDivergence?.available === false && signal?.bearishDivergence?.available === false) votes.push(null);
@@ -754,13 +808,12 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   else if (signal?.bullishDivergence?.available === true || signal?.bearishDivergence?.available === true) votes.push('neutral');
   else votes.push(null);
 
-  // 7. RSI regime: above/below 50; exact 50 is neutral.
+  // 7. RSI regime.
   const rawRsi = signal?.latestRSI;
   const rsi = rawRsi == null || rawRsi === '' ? Number.NaN : Number(rawRsi);
   votes.push(Number.isFinite(rsi) ? (rsi > 50 ? 'bullish' : rsi < 50 ? 'bearish' : 'neutral') : null);
 
-  // 8. RSI14 momentum condition: consolidate the scanner's existing
-  // per-timeframe strengthening/weakening states into ONE category vote.
+  // 8. RSI14 strengthening / weakening: one consolidated vote.
   const rsiChangeItems = ['15m', '2h', '4h', '1d', '1M']
     .map(tf => signal?.multiTimeframeAlignment?.[tf]?.rsi14Change?.status)
     .map((value: any) => String(value ?? '').toUpperCase())
@@ -771,7 +824,7 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
     votes.push(strengthening > weakening ? 'bullish' : weakening > strengthening ? 'bearish' : 'neutral');
   } else votes.push(null);
 
-  // 9. EMA / trend alignment: reuse existing per-timeframe alignment results.
+  // 9. EMA / trend alignment.
   const alignmentItems = ['15m', '2h', '4h', '1d', '1M']
     .map(tf => signal?.multiTimeframeAlignment?.[tf]?.aligned)
     .filter((value: any) => typeof value === 'boolean');
@@ -781,8 +834,7 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
     votes.push(alignedCount > opposedCount ? 'bullish' : opposedCount > alignedCount ? 'bearish' : 'neutral');
   } else votes.push(null);
 
-  // 10. Philippine session close references: combine the existing live
-  // statuses against previous and lagged 08:00 PH closes into one vote.
+  // 10. Previous and lagged 08:00 PH close position.
   const referenceStatuses = [signal?.phPreviousCloseLiveStatus, signal?.phLaggedCloseLiveStatus]
     .map((value: any) => String(value ?? '').toUpperCase())
     .filter((value: string) => value === 'ABOVE' || value === 'BELOW' || value === 'AT REFERENCE');
@@ -792,23 +844,19 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
     votes.push(above > below ? 'bullish' : below > above ? 'bearish' : 'neutral');
   } else votes.push(null);
 
-  // 11. Funding positioning risk: only extreme funding is directional
-  // contrarian evidence; ordinary positive/negative funding is neutral.
+  // 11. Funding positioning: extreme readings are contrarian risk context.
   if (typeof fundingRate === 'number' && Number.isFinite(fundingRate)) {
     const EXTREME_FUNDING_RATE = 0.0005; // 0.05%
     votes.push(fundingRate >= EXTREME_FUNDING_RATE ? 'bearish'
       : fundingRate <= -EXTREME_FUNDING_RATE ? 'bullish' : 'neutral');
   } else votes.push(null);
 
-  // 12. Reversal evidence: vote for the direction of the REVERSAL, not the
-  // direction named by the original trend. detectBullishToBearish() returns
-  // a bearish trade signal; detectBearishToBullish() returns a bullish one.
+  // 12. Reversal evidence: vote for the reversal direction.
   const bearishReversalSignal = signal?.bullishReversal?.signal === true || signal?.bullishReversal === true;
   const bullishReversalSignal = signal?.bearishReversal?.signal === true || signal?.bearishReversal === true;
   if (bullishReversalSignal || bearishReversalSignal) {
     votes.push(bullishReversalSignal && bearishReversalSignal ? 'neutral' : bullishReversalSignal ? 'bullish' : 'bearish');
   } else if (signal?.mainTrend?.trend != null) {
-    // Both detectors were evaluated (EMA200 is available); no trigger is neutral evidence.
     votes.push('neutral');
   } else {
     votes.push(null);
@@ -819,21 +867,23 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   const bearishVotes = available.filter(vote => vote === 'bearish').length;
   const neutralVotes = available.filter(vote => vote === 'neutral').length;
   const directionalVotes = bullishVotes + bearishVotes;
-  const bullishPercent = directionalVotes ? (bullishVotes / directionalVotes) * 100 : null;
-  const bearishPercent = directionalVotes ? (bearishVotes / directionalVotes) * 100 : null;
-  const score = bullishPercent;
-  let classification: MSIResult['classification'] = 'INSUFFICIENT DATA';
-  if (available.length > 0 && directionalVotes === 0) classification = 'NEUTRAL';
-  else if (directionalVotes > 0) {
-    if (bullishPercent! >= 75) classification = 'STRONG BULLISH';
-    else if (bullishPercent! >= 60) classification = 'BULLISH';
-    else if (bullishPercent! <= 25) classification = 'STRONG BEARISH';
-    else if (bullishPercent! <= 40) classification = 'BEARISH';
-    else classification = 'NEUTRAL';
-  }
-  return { bullishVotes, bearishVotes, neutralVotes, availableCategories: available.length, directionalVotes, bullishPercent, bearishPercent, score, classification };
+  const classification = classifyMSI(bullishVotes, bearishVotes, available.length);
+
+  return {
+    bullishVotes,
+    bearishVotes,
+    neutralVotes,
+    availableCategories: available.length,
+    directionalVotes,
+    eligibleCoins: available.length >= MSI_MIN_CATEGORIES && directionalVotes >= MSI_MIN_DIRECTIONAL_VOTES ? 1 : 0,
+    ...classification
+  };
 }
 
+/**
+ * Overall sentiment gives each eligible coin equal influence, rather than
+ * allowing coins with more available fields to dominate the aggregate.
+ */
 function aggregateMSIResults(results: MSIResult[]): MSIResult {
   const totals = results.reduce((acc, result) => {
     acc.bullishVotes += result.bullishVotes;
@@ -843,19 +893,51 @@ function aggregateMSIResults(results: MSIResult[]): MSIResult {
     acc.directionalVotes += result.directionalVotes;
     return acc;
   }, { bullishVotes: 0, bearishVotes: 0, neutralVotes: 0, availableCategories: 0, directionalVotes: 0 });
-  const directionalVotes = totals.bullishVotes + totals.bearishVotes;
-  const bullishPercent = directionalVotes ? totals.bullishVotes / directionalVotes * 100 : null;
-  const bearishPercent = directionalVotes ? totals.bearishVotes / directionalVotes * 100 : null;
+
+  const eligible = results.filter(result =>
+    result.availableCategories >= MSI_MIN_CATEGORIES &&
+    result.directionalVotes >= MSI_MIN_DIRECTIONAL_VOTES &&
+    result.bullishPercent !== null &&
+    result.bearishPercent !== null
+  );
+
+  // Per-coin normalized averages prevent a coin with more loaded fields from
+  // receiving more weight in the overall market sentiment.
+  const bullishPercent = eligible.length
+    ? eligible.reduce((sum, result) => sum + (result.bullishPercent ?? 0), 0) / eligible.length
+    : null;
+  const bearishPercent = eligible.length
+    ? eligible.reduce((sum, result) => sum + (result.bearishPercent ?? 0), 0) / eligible.length
+    : null;
+  const averageCoverage = eligible.length
+    ? eligible.reduce((sum, result) => sum + result.availableCategories, 0) / eligible.length
+    : 0;
+  const directionalVotes = totals.directionalVotes;
+  const directionalAgreement = bullishPercent !== null && bearishPercent !== null && bullishPercent + bearishPercent > 0
+    ? bullishPercent / (bullishPercent + bearishPercent) * 100
+    : null;
+
   let classification: MSIResult['classification'] = 'INSUFFICIENT DATA';
-  if (totals.availableCategories > 0 && directionalVotes === 0) classification = 'NEUTRAL';
-  else if (directionalVotes > 0) {
-    if (bullishPercent! >= 75) classification = 'STRONG BULLISH';
-    else if (bullishPercent! >= 60) classification = 'BULLISH';
-    else if (bullishPercent! <= 25) classification = 'STRONG BEARISH';
-    else if (bullishPercent! <= 40) classification = 'BEARISH';
+  if (eligible.length > 0 && directionalAgreement !== null) {
+    const strongCoverage = averageCoverage >= 8;
+    if (strongCoverage && bullishPercent! >= 60 && directionalAgreement >= 75) classification = 'STRONG BULLISH';
+    else if (strongCoverage && bearishPercent! >= 60 && directionalAgreement <= 25) classification = 'STRONG BEARISH';
+    else if (bullishPercent! >= 45 && directionalAgreement >= 60) classification = 'BULLISH';
+    else if (bearishPercent! >= 45 && directionalAgreement <= 40) classification = 'BEARISH';
     else classification = 'NEUTRAL';
   }
-  return { ...totals, directionalVotes, bullishPercent, bearishPercent, score: bullishPercent, classification };
+
+  return {
+    ...totals,
+    directionalVotes,
+    bullishPercent,
+    bearishPercent,
+    directionalAgreement,
+    dataCoverage: averageCoverage / MSI_CATEGORY_COUNT,
+    eligibleCoins: eligible.length,
+    score: bullishPercent,
+    classification
+  };
 }
 
 const getSignal = (s: any): string => {  
@@ -6128,11 +6210,12 @@ latestRSI,
   <div className={`text-sm font-bold mb-2 ${overallMarketMSI.classification.includes('BULLISH') ? 'text-green-400' : overallMarketMSI.classification.includes('BEARISH') ? 'text-red-400' : 'text-yellow-300'}`}>
     {overallMarketMSI.classification === 'INSUFFICIENT DATA' ? 'INSUFFICIENT SENTIMENT DATA' : `${overallMarketMSI.classification} MARKET SENTIMENT`}
   </div>
-  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish points</div><div className="text-lg font-bold text-green-400 tabular-nums">{overallMarketMSI.bullishVotes.toLocaleString()}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish points</div><div className="text-lg font-bold text-red-400 tabular-nums">{overallMarketMSI.bearishVotes.toLocaleString()}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Neutral votes</div><div className="text-lg font-bold text-yellow-300 tabular-nums">{overallMarketMSI.neutralVotes.toLocaleString()}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Analyzed coins</div><div className="text-lg font-bold text-white tabular-nums">{signals.length.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Eligible coins</div><div className="text-lg font-bold text-white tabular-nums">{overallMarketMSI.eligibleCoins.toLocaleString()}</div></div>
   </div>
   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
     <span className="text-green-400 font-semibold">{overallMarketMSI.bullishPercent === null ? '—' : `${overallMarketMSI.bullishPercent.toFixed(1)}%`} Bullish</span>
@@ -6143,8 +6226,8 @@ latestRSI,
     {overallMarketMSI.bullishPercent !== null && <div className="bg-green-500 h-full" style={{ width: `${overallMarketMSI.bullishPercent}%` }} />}
     {overallMarketMSI.bearishPercent !== null && <div className="bg-red-500 h-full" style={{ width: `${overallMarketMSI.bearishPercent}%` }} />}
   </div>
-  <div className="text-[10px] text-gray-500 mt-2">Eight independent categories; one vote per category per coin. Missing categories are excluded. Percentages normalize bullish and bearish votes; neutral votes are shown separately. Based on analyzed coins, not the not-yet-analyzed exchange universe.</div>
-  <div className="text-[10px] text-gray-400 mt-1">Classification: Strong Bullish ≥75% · Bullish 60–74.9% · Neutral 40.1–59.9% · Bearish 25.1–40% · Strong Bearish ≤25%.</div>
+  <div className="text-[10px] text-gray-500 mt-2">12 existing-data categories; neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
+  <div className="text-[10px] text-gray-400 mt-1">Strong labels require ≥8 available categories, ≥60% of all available categories in one direction, and ≥75% directional agreement. Regular labels require ≥45% of all available categories and ≥60% directional agreement.</div>
 </div>
 
 {/* 🔸 Volume Color Summary */}
@@ -6483,7 +6566,7 @@ latestRSI,
                 const msi = msiSnapshot.bySymbol.get(s.symbol);
                 if (!msi) return <span className="text-gray-500">N/A</span>;
                 const color = msi.classification.includes('BULLISH') ? 'text-green-400' : msi.classification.includes('BEARISH') ? 'text-red-400' : msi.classification === 'NEUTRAL' ? 'text-yellow-300' : 'text-gray-500';
-                return <div className="flex flex-col items-center gap-0.5" title={`Bullish ${msi.bullishVotes} · Bearish ${msi.bearishVotes} · Neutral ${msi.neutralVotes} · ${msi.availableCategories}/8 categories available`}>
+                return <div className="flex flex-col items-center gap-0.5" title={`Bullish ${msi.bullishVotes} · Bearish ${msi.bearishVotes} · Neutral ${msi.neutralVotes} · ${msi.availableCategories}/12 categories available`}>
                   <strong className={`whitespace-nowrap ${color}`}>{msi.classification === 'INSUFFICIENT DATA' ? 'N/A' : msi.bullishPercent === null ? 'NEUTRAL' : `${msi.bullishPercent.toFixed(0)}% ${msi.classification}`}</strong>
                   <span className="text-[9px] text-gray-500">B {msi.bullishVotes} / S {msi.bearishVotes}</span>
                 </div>;
