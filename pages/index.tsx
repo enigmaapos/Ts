@@ -2957,6 +2957,155 @@ const msiSnapshot = useMemo(() => {
 }, [signals, fundingRates]);
 const overallMarketMSI = msiSnapshot.overall;
 
+// Market-bias transition monitor. It observes already-computed MSI snapshots;
+// it does not fetch data, recalculate indicators, or override coin-level bias.
+type MarketTransitionState = {
+  label: string;
+  detail: string;
+  previousClassification: string;
+  currentClassification: string;
+  bullishDelta: number | null;
+  bearishDelta: number | null;
+  consecutiveUpdates: number;
+  isWarning: boolean;
+};
+const [marketTransition, setMarketTransition] = useState<MarketTransitionState>({
+  label: 'BASELINE — WAITING FOR NEXT SNAPSHOT',
+  detail: 'The first valid MSI snapshot establishes the baseline. Transition detection begins after the next scanner update.',
+  previousClassification: '—',
+  currentClassification: overallMarketMSI.classification,
+  bullishDelta: null,
+  bearishDelta: null,
+  consecutiveUpdates: 0,
+  isWarning: false
+});
+const previousMarketMSIRef = useRef<MSIResult | null>(null);
+const transitionCandidateRef = useRef<{ key: string; count: number }>({ key: '', count: 0 });
+
+useEffect(() => {
+  const current = overallMarketMSI;
+  const previous = previousMarketMSIRef.current;
+
+  if (
+    current.classification === 'INSUFFICIENT DATA' ||
+    current.bullishPercent === null ||
+    current.bearishPercent === null ||
+    current.eligibleCoins < 1
+  ) {
+    transitionCandidateRef.current = { key: '', count: 0 };
+    setMarketTransition({
+      label: 'INSUFFICIENT DATA',
+      detail: 'Not enough eligible coin data to evaluate market-bias transitions.',
+      previousClassification: previous?.classification ?? '—',
+      currentClassification: current.classification,
+      bullishDelta: null,
+      bearishDelta: null,
+      consecutiveUpdates: 0,
+      isWarning: false
+    });
+    previousMarketMSIRef.current = current;
+    return;
+  }
+
+  if (
+    !previous ||
+    previous.bullishPercent === null ||
+    previous.bearishPercent === null ||
+    previous.classification === 'INSUFFICIENT DATA'
+  ) {
+    previousMarketMSIRef.current = current;
+    setMarketTransition({
+      label: 'BASELINE ESTABLISHED',
+      detail: 'Waiting for another completed scanner snapshot to detect whether sentiment is strengthening or weakening.',
+      previousClassification: previous?.classification ?? '—',
+      currentClassification: current.classification,
+      bullishDelta: null,
+      bearishDelta: null,
+      consecutiveUpdates: 0,
+      isWarning: false
+    });
+    return;
+  }
+
+  const bullishDelta = current.bullishPercent - previous.bullishPercent;
+  const bearishDelta = current.bearishPercent - previous.bearishPercent;
+  const previousWasBullish = previous.classification.includes('BULLISH');
+  const previousWasBearish = previous.classification.includes('BEARISH');
+  const currentlyBullish = current.classification.includes('BULLISH');
+  const currentlyBearish = current.classification.includes('BEARISH');
+
+  let candidateKey = '';
+  let earlyLabel = '';
+  let detail = '';
+
+  if (currentlyBearish) {
+    candidateKey = 'BEARISH_CONFIRMED';
+    earlyLabel = 'BEARISH REGIME';
+    detail = 'Overall MSI now meets the bearish classification thresholds. This is a regime classification, not merely an early warning.';
+  } else if (currentlyBullish) {
+    candidateKey = 'BULLISH_CONFIRMED';
+    earlyLabel = 'BULLISH REGIME';
+    detail = 'Overall MSI now meets the bullish classification thresholds. This is a regime classification, not merely an early warning.';
+  } else if ((previousWasBullish || current.bullishPercent >= 40) && (bullishDelta <= -3 || bearishDelta >= 3)) {
+    candidateKey = 'BEARISH_TRANSITION';
+    earlyLabel = 'BULLISH WEAKENING → BEARISH TRANSITION';
+    detail = 'Bullish share is falling or bearish share is rising by at least 3 percentage points versus the previous scanner snapshot. Bearish bias is not confirmed yet.';
+  } else if ((previousWasBearish || current.bearishPercent >= 40) && (bullishDelta >= 3 || bearishDelta <= -3)) {
+    candidateKey = 'BULLISH_TRANSITION';
+    earlyLabel = 'BEARISH WEAKENING → BULLISH RECOVERY';
+    detail = 'Bearish share is falling or bullish share is rising by at least 3 percentage points versus the previous scanner snapshot. Bullish bias is not confirmed yet.';
+  } else if (current.bearishPercent > current.bullishPercent && (previousWasBullish || bullishDelta < 0 || bearishDelta > 0)) {
+    candidateKey = 'BEARISH_PRESSURE';
+    earlyLabel = 'BEARISH PRESSURE BUILDING';
+    detail = 'Bearish sentiment currently exceeds bullish sentiment, but the full bearish MSI classification requirements have not been met.';
+  } else if (current.bullishPercent > current.bearishPercent && (previousWasBearish || bullishDelta > 0 || bearishDelta < 0)) {
+    candidateKey = 'BULLISH_PRESSURE';
+    earlyLabel = 'BULLISH PRESSURE BUILDING';
+    detail = 'Bullish sentiment currently exceeds bearish sentiment, but the full bullish MSI classification requirements have not been met.';
+  }
+
+  if (candidateKey) {
+    const prior = transitionCandidateRef.current;
+    const count = prior.key === candidateKey ? prior.count + 1 : 1;
+    transitionCandidateRef.current = { key: candidateKey, count };
+
+    if (candidateKey.endsWith('_CONFIRMED')) {
+      earlyLabel = candidateKey === 'BEARISH_CONFIRMED' ? 'BEARISH CONFIRMED' : 'BULLISH CONFIRMED';
+    } else if (count === 1) {
+      earlyLabel = `EARLY WARNING: ${earlyLabel}`;
+    } else if (count === 2) {
+      earlyLabel = `TRANSITION DEVELOPING: ${earlyLabel}`;
+    } else {
+      earlyLabel = `TRANSITION PERSISTING (${count} UPDATES): ${earlyLabel}`;
+    }
+
+    setMarketTransition({
+      label: earlyLabel,
+      detail,
+      previousClassification: previous.classification,
+      currentClassification: current.classification,
+      bullishDelta,
+      bearishDelta,
+      consecutiveUpdates: count,
+      isWarning: !candidateKey.endsWith('_CONFIRMED')
+    });
+  } else {
+    transitionCandidateRef.current = { key: '', count: 0 };
+    setMarketTransition({
+      label: 'NO CLEAR TRANSITION',
+      detail: 'Current sentiment changes do not meet the transition-warning threshold. Continue monitoring the next scanner snapshots.',
+      previousClassification: previous.classification,
+      currentClassification: current.classification,
+      bullishDelta,
+      bearishDelta,
+      consecutiveUpdates: 0,
+      isWarning: false
+    });
+  }
+
+  previousMarketMSIRef.current = current;
+}, [overallMarketMSI]);
+
 // Dashboard counts intentionally use the complete analyzed signal set,
 // independently of the table filters and pagination.
 const foundationCounts = useMemo(() => signals.reduce((counts: any, signal: any) => {
@@ -6228,6 +6377,28 @@ latestRSI,
   </div>
   <div className="text-[10px] text-gray-500 mt-2">12 existing-data categories; neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
   <div className="text-[10px] text-gray-400 mt-1">Strong labels require ≥8 available categories, ≥60% of all available categories in one direction, and ≥75% directional agreement. Regular labels require ≥45% of all available categories and ≥60% directional agreement.</div>
+</div>
+
+
+{/* 🧭 Overall Market Bias Transition — uses successive existing MSI snapshots only. */}
+<div className={`border rounded-lg p-3 shadow-sm ${marketTransition.isWarning ? 'border-amber-600 bg-gray-900' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'border-red-700 bg-gray-900' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'border-green-700 bg-gray-900' : 'border-gray-700 bg-gray-900'}`}>
+  <div className="flex items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🧭 MARKET BIAS TRANSITION</div>
+    <span className={`text-[10px] font-bold px-2 py-1 rounded ${marketTransition.isWarning ? 'bg-amber-900 text-amber-200' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'bg-red-900 text-red-200' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'bg-green-900 text-green-200' : 'bg-gray-800 text-gray-300'}`}>
+      {marketTransition.consecutiveUpdates > 0 ? `${marketTransition.consecutiveUpdates} UPDATE${marketTransition.consecutiveUpdates === 1 ? '' : 'S'}` : 'MONITORING'}
+    </span>
+  </div>
+  <div className={`text-sm font-bold mb-1 ${marketTransition.label.includes('BEARISH') ? 'text-red-400' : marketTransition.label.includes('BULLISH') ? 'text-green-400' : 'text-yellow-300'}`}>
+    {marketTransition.label}
+  </div>
+  <div className="text-xs text-gray-300">{marketTransition.detail}</div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Previous bias</div><div className="text-white font-semibold">{marketTransition.previousClassification}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Current bias</div><div className="text-white font-semibold">{marketTransition.currentClassification}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish change</div><div className={`font-semibold ${marketTransition.bullishDelta === null ? 'text-gray-400' : marketTransition.bullishDelta >= 0 ? 'text-green-400' : 'text-red-400'}`}>{marketTransition.bullishDelta === null ? '—' : `${marketTransition.bullishDelta > 0 ? '+' : ''}${marketTransition.bullishDelta.toFixed(1)} pp`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish change</div><div className={`font-semibold ${marketTransition.bearishDelta === null ? 'text-gray-400' : marketTransition.bearishDelta >= 0 ? 'text-red-400' : 'text-green-400'}`}>{marketTransition.bearishDelta === null ? '—' : `${marketTransition.bearishDelta > 0 ? '+' : ''}${marketTransition.bearishDelta.toFixed(1)} pp`}</div></div>
+  </div>
+  <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
 </div>
 
 {/* 🔸 Volume Color Summary */}
