@@ -3546,12 +3546,13 @@ for (const loaded of loadedTimeframes) {
     // Reuse the completed-candle index already calculated for Confirmed Reversal.
     const latestRSI14 = latestCompletedIndex >= 0
       ? tfRSI14[latestCompletedIndex] : NaN;
-    // RSI14 momentum change compares the RSI of the actively forming candle
-    // against the RSI of the immediately preceding fully closed candle.
-    // Find candles by their actual time boundaries rather than assuming that
-    // the final array element is always the live candle.
+    // RSI14 Strengthening/Weakening uses a FIXED reference for the entire
+    // active Philippine session. For 15m, the reference is specifically the
+    // previous session's 07:45–08:00 PH candle. For 2h/4h/1d, use the latest
+    // fully closed candle at the same 08:00 PH boundary. Monthly RSI uses the
+    // last fully completed monthly candle because monthly candles do not close
+    // at each daily PH boundary. The reference never rolls every 15 minutes.
     let currentRunningCandleIndex = -1;
-    let previousClosedCandleIndex = -1;
     for (let i = 0; i < tfCandles.length; i++) {
       const candle = tfCandles[i];
       if (
@@ -3565,30 +3566,32 @@ for (const loaded of loadedTimeframes) {
         currentRunningCandleIndex = i;
       }
     }
-    if (currentRunningCandleIndex >= 0) {
-      const runningCandleStart = tfCandles[currentRunningCandleIndex].timestamp;
-      for (let i = 0; i < tfCandles.length; i++) {
-        const candle = tfCandles[i];
-        if (
-          Number.isFinite(candle.closeTime) &&
-          candle.closeTime < runningCandleStart &&
-          candle.closeTime <= nowMs &&
-          (previousClosedCandleIndex < 0 ||
-            candle.closeTime > tfCandles[previousClosedCandleIndex].closeTime)
-        ) {
-          previousClosedCandleIndex = i;
-        }
+
+    const rsiReferenceBoundary = tf === '1M'
+      ? tfSession.sessionStart
+      : lowerTimeframePhSession.sessionStart;
+    let referenceCandleIndex = -1;
+    for (let i = 0; i < tfCandles.length; i++) {
+      const candle = tfCandles[i];
+      if (!Number.isFinite(candle.closeTime) || candle.closeTime > rsiReferenceBoundary) continue;
+
+      // 15m must use the exact 07:45 PH candle, not an older fallback candle.
+      if (tf === '15m' && candle.timestamp !== rsiReferenceBoundary - 15 * 60 * 1000) continue;
+
+      if (referenceCandleIndex < 0 ||
+          candle.closeTime > tfCandles[referenceCandleIndex].closeTime) {
+        referenceCandleIndex = i;
       }
     }
 
-    const previousClosedRSI14 = previousClosedCandleIndex >= 0
-      ? tfRSI14[previousClosedCandleIndex] : NaN;
+    const referenceRSI14 = referenceCandleIndex >= 0
+      ? tfRSI14[referenceCandleIndex] : NaN;
     const currentRunningRSI14 = currentRunningCandleIndex >= 0
       ? tfRSI14[currentRunningCandleIndex] : NaN;
-    const rsi14ChangeAvailable = Number.isFinite(previousClosedRSI14) &&
+    const rsi14ChangeAvailable = Number.isFinite(referenceRSI14) &&
       Number.isFinite(currentRunningRSI14);
     const rsi14Difference = rsi14ChangeAvailable
-      ? currentRunningRSI14 - previousClosedRSI14
+      ? currentRunningRSI14 - referenceRSI14
       : null;
     // Positive change = strengthening; negative change = weakening.
     // Tiny floating-point differences are treated as unchanged.
@@ -3600,11 +3603,16 @@ for (const loaded of loadedTimeframes) {
     const rsi14Change = {
       available: rsi14ChangeAvailable,
       status: rsi14ChangeStatus,
-      previousClosedRSI14: Number.isFinite(previousClosedRSI14) ? previousClosedRSI14 : null,
+      // Keep the legacy property for existing table/filter consumers, but it
+      // now contains the fixed session reference rather than the prior candle.
+      previousClosedRSI14: Number.isFinite(referenceRSI14) ? referenceRSI14 : null,
+      referenceRSI14: Number.isFinite(referenceRSI14) ? referenceRSI14 : null,
       currentRunningRSI14: Number.isFinite(currentRunningRSI14) ? currentRunningRSI14 : null,
       difference: rsi14Difference,
-      previousClosedTimestamp: previousClosedCandleIndex >= 0 ? tfCandles[previousClosedCandleIndex].timestamp : null,
-      currentRunningTimestamp: currentRunningCandleIndex >= 0 ? tfCandles[currentRunningCandleIndex].timestamp : null
+      previousClosedTimestamp: referenceCandleIndex >= 0 ? tfCandles[referenceCandleIndex].timestamp : null,
+      referenceTimestamp: referenceCandleIndex >= 0 ? tfCandles[referenceCandleIndex].timestamp : null,
+      currentRunningTimestamp: currentRunningCandleIndex >= 0 ? tfCandles[currentRunningCandleIndex].timestamp : null,
+      referenceType: tf === '1M' ? 'LAST COMPLETED MONTH' : 'PREVIOUS PH SESSION 07:45–08:00 CLOSE'
     };
     const rsi14Zone = Number.isFinite(latestRSI14)
       ? latestRSI14 > 50 ? 'ABOVE 50' : latestRSI14 < 50 ? 'BELOW 50' : 'AT 50'
@@ -3676,7 +3684,7 @@ for (const loaded of loadedTimeframes) {
     multiTimeframeAlignment[tf] = {
       mainTrend: null, positionSignal: null, countertrendType: 'N/A', previousClose: null,
       alignment: 'N/A', aligned: null, bullishBreakout: null, bearishBreakout: null,
-      latestRSI14: null, rsi14Change: { available: false, status: 'N/A', previousClosedRSI14: null, currentRunningRSI14: null, difference: null, previousClosedTimestamp: null, currentRunningTimestamp: null }, rsi14Zone: 'N/A',
+      latestRSI14: null, rsi14Change: { available: false, status: 'N/A', previousClosedRSI14: null, referenceRSI14: null, currentRunningRSI14: null, difference: null, previousClosedTimestamp: null, referenceTimestamp: null, currentRunningTimestamp: null, referenceType: 'N/A' }, rsi14Zone: 'N/A',
       ema100CurrentTouch: null, ema100PreviousTouch: null,
       ema200CurrentTouch: null, ema200PreviousTouch: null, latestCrossover: null, previousSessionHigh: null, previousSessionLow: null,
       bearishDivergence: { available: false, divergence: false, type: 'bearish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
@@ -5969,8 +5977,8 @@ latestRSI,
                     }>{item.rsi14Change?.status ?? 'N/A'}</strong>
                   </div>
                   <div className="text-[10px] text-gray-400">
-                    Previous closed: {Number.isFinite(item.rsi14Change?.previousClosedRSI14)
-                      ? Number(item.rsi14Change.previousClosedRSI14).toFixed(2) : 'N/A'}
+                    Session reference: {Number.isFinite(item.rsi14Change?.referenceRSI14 ?? item.rsi14Change?.previousClosedRSI14)
+                      ? Number(item.rsi14Change.referenceRSI14 ?? item.rsi14Change.previousClosedRSI14).toFixed(2) : 'N/A'}
                     {' → '}Current running: {Number.isFinite(item.rsi14Change?.currentRunningRSI14)
                       ? Number(item.rsi14Change.currentRunningRSI14).toFixed(2) : 'N/A'}
                   </div>
