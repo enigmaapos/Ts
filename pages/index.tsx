@@ -736,7 +736,7 @@ function calculateCoinMSI(signal: any): MSIResult {
 
   // 3. Previous completed DAILY candle direction (not the live/rolling 24h ticker).
   const dailyClose = String(signal?.multiTimeframeAlignment?.['1d']?.previousClose ?? '').toLowerCase();
-  votes.push(dailyClose === 'green' ? 'bullish' : dailyClose === 'red' ? 'bearish' : null);
+  votes.push(dailyClose === 'green' ? 'bullish' : dailyClose === 'red' ? 'bearish' : dailyClose === 'neutral' ? 'neutral' : null);
 
   // 4. Rolling 24h price direction.
   const rawChange24h = signal?.priceChangePercent;
@@ -759,12 +759,19 @@ function calculateCoinMSI(signal: any): MSIResult {
   const rsi = rawRsi == null || rawRsi === '' ? Number.NaN : Number(rawRsi);
   votes.push(Number.isFinite(rsi) ? (rsi > 50 ? 'bullish' : rsi < 50 ? 'bearish' : 'neutral') : null);
 
-  // 8. Reversal evidence: independent bullish/bearish reversal signals.
-  const bullishReversal = signal?.bullishReversal?.signal === true || signal?.bullishReversal === true;
-  const bearishReversal = signal?.bearishReversal?.signal === true || signal?.bearishReversal === true;
-  if (bullishReversal || bearishReversal) votes.push(bullishReversal && bearishReversal ? 'neutral' : bullishReversal ? 'bullish' : 'bearish');
-  else if (signal?.bullishReversal != null || signal?.bearishReversal != null) votes.push('neutral');
-  else votes.push(null);
+  // 8. Reversal evidence: vote for the direction of the REVERSAL, not the
+  // direction named by the original trend. detectBullishToBearish() returns
+  // a bearish trade signal; detectBearishToBullish() returns a bullish one.
+  const bearishReversalSignal = signal?.bullishReversal?.signal === true || signal?.bullishReversal === true;
+  const bullishReversalSignal = signal?.bearishReversal?.signal === true || signal?.bearishReversal === true;
+  if (bullishReversalSignal || bearishReversalSignal) {
+    votes.push(bullishReversalSignal && bearishReversalSignal ? 'neutral' : bullishReversalSignal ? 'bullish' : 'bearish');
+  } else if (signal?.mainTrend?.trend != null) {
+    // Both detectors were evaluated (EMA200 is available); no trigger is neutral evidence.
+    votes.push('neutral');
+  } else {
+    votes.push(null);
+  }
 
   const available = votes.filter((vote): vote is Exclude<MSIVote, null> => vote !== null);
   const bullishVotes = available.filter(vote => vote === 'bullish').length;
@@ -775,7 +782,8 @@ function calculateCoinMSI(signal: any): MSIResult {
   const bearishPercent = directionalVotes ? (bearishVotes / directionalVotes) * 100 : null;
   const score = bullishPercent;
   let classification: MSIResult['classification'] = 'INSUFFICIENT DATA';
-  if (directionalVotes > 0) {
+  if (available.length > 0 && directionalVotes === 0) classification = 'NEUTRAL';
+  else if (directionalVotes > 0) {
     if (bullishPercent! >= 75) classification = 'STRONG BULLISH';
     else if (bullishPercent! >= 60) classification = 'BULLISH';
     else if (bullishPercent! <= 25) classification = 'STRONG BEARISH';
@@ -785,9 +793,8 @@ function calculateCoinMSI(signal: any): MSIResult {
   return { bullishVotes, bearishVotes, neutralVotes, availableCategories: available.length, directionalVotes, bullishPercent, bearishPercent, score, classification };
 }
 
-function aggregateMarketMSI(signals: any[]): MSIResult {
-  const totals = signals.reduce((acc, signal) => {
-    const result = calculateCoinMSI(signal);
+function aggregateMSIResults(results: MSIResult[]): MSIResult {
+  const totals = results.reduce((acc, result) => {
     acc.bullishVotes += result.bullishVotes;
     acc.bearishVotes += result.bearishVotes;
     acc.neutralVotes += result.neutralVotes;
@@ -799,7 +806,8 @@ function aggregateMarketMSI(signals: any[]): MSIResult {
   const bullishPercent = directionalVotes ? totals.bullishVotes / directionalVotes * 100 : null;
   const bearishPercent = directionalVotes ? totals.bearishVotes / directionalVotes * 100 : null;
   let classification: MSIResult['classification'] = 'INSUFFICIENT DATA';
-  if (directionalVotes > 0) {
+  if (totals.availableCategories > 0 && directionalVotes === 0) classification = 'NEUTRAL';
+  else if (directionalVotes > 0) {
     if (bullishPercent! >= 75) classification = 'STRONG BULLISH';
     else if (bullishPercent! >= 60) classification = 'BULLISH';
     else if (bullishPercent! <= 25) classification = 'STRONG BEARISH';
@@ -2801,7 +2809,19 @@ return {
 };
 }, [filteredSignals, fundingRates, activeFuturesSymbols]);
 
-const overallMarketMSI = useMemo(() => aggregateMarketMSI(signals), [signals]);
+// Compute MSI exactly once per analyzed coin per signal snapshot. Both the
+// market aggregate and row cells reuse this same result map.
+const msiSnapshot = useMemo(() => {
+  const bySymbol = new Map<string, MSIResult>();
+  const results: MSIResult[] = [];
+  for (const signal of signals) {
+    const result = calculateCoinMSI(signal);
+    bySymbol.set(signal.symbol, result);
+    results.push(result);
+  }
+  return { bySymbol, overall: aggregateMSIResults(results) };
+}, [signals]);
+const overallMarketMSI = msiSnapshot.overall;
 
 // Dashboard counts intentionally use the complete analyzed signal set,
 // independently of the table filters and pagination.
@@ -5253,7 +5273,23 @@ latestRSI,
 
     return (
 	    
-  <div className="min-h-screen bg-gray-900 text-white p-4 overflow-auto">
+  <div className="min-h-screen bg-gray-950 text-white p-4 overflow-auto scanner-shell">
+    <style>{`
+      .scanner-shell { --ui-control-height: 36px; --ui-radius: 9px; --ui-border: #374151; --ui-surface: #111827; --ui-surface-hover: #1f2937; }
+      .scanner-shell button:not(td button) { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; padding: 7px 12px; font-size: 12px; font-weight: 650; line-height: 1.2; letter-spacing: .01em; border-width: 1px; transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease; }
+      .scanner-shell button:not(td button):focus-visible, .scanner-shell select:focus-visible, .scanner-shell input:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+      .scanner-shell button:not(td button):disabled { cursor: not-allowed; opacity: .42; transform: none; }
+      .scanner-shell select, .scanner-shell input:not([type=checkbox]):not([type=radio]), .scanner-shell textarea { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; border: 1px solid var(--ui-border); background-color: var(--ui-surface); color: #f9fafb; padding: 7px 10px; font-size: 12px; line-height: 1.25; }
+      .scanner-shell select:hover, .scanner-shell input:not([type=checkbox]):not([type=radio]):hover, .scanner-shell textarea:hover { border-color: #64748b; }
+      .scanner-shell button:not(td button):hover:not(:disabled) { filter: brightness(1.08); }
+      .scanner-shell button:not(td button):active:not(:disabled) { transform: translateY(1px); }
+      .scanner-shell table { border-collapse: separate; border-spacing: 0; }
+      .scanner-shell th { font-size: 11px; letter-spacing: .035em; text-transform: uppercase; }
+      .scanner-shell td { font-variant-numeric: tabular-nums; }
+      .scanner-shell :is(.rounded-lg, .rounded-xl) { border-radius: 12px; }
+      @media (max-width: 640px) { .scanner-shell { padding: 10px; } .scanner-shell button:not(td button) { min-height: 34px; padding: 6px 9px; font-size: 11px; } }
+      @media (prefers-reduced-motion: reduce) { .scanner-shell *, .scanner-shell *::before, .scanner-shell *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+    `}</style>
     <h2 className="text-2xl font-bold text-yellow-400 mb-4 tracking-wide">
   ⏱ Current Timeframe: <span className="text-white">{timeframe.toUpperCase()}</span>
 </h2>
@@ -6374,10 +6410,11 @@ latestRSI,
             </td>
             <td className="px-3 py-2 text-center align-middle">
               {(() => {
-                const msi = calculateCoinMSI(s);
+                const msi = msiSnapshot.bySymbol.get(s.symbol);
+                if (!msi) return <span className="text-gray-500">N/A</span>;
                 const color = msi.classification.includes('BULLISH') ? 'text-green-400' : msi.classification.includes('BEARISH') ? 'text-red-400' : msi.classification === 'NEUTRAL' ? 'text-yellow-300' : 'text-gray-500';
                 return <div className="flex flex-col items-center gap-0.5" title={`Bullish ${msi.bullishVotes} · Bearish ${msi.bearishVotes} · Neutral ${msi.neutralVotes} · ${msi.availableCategories}/8 categories available`}>
-                  <strong className={`whitespace-nowrap ${color}`}>{msi.classification === 'INSUFFICIENT DATA' ? 'N/A' : `${msi.bullishPercent!.toFixed(0)}% ${msi.classification}`}</strong>
+                  <strong className={`whitespace-nowrap ${color}`}>{msi.classification === 'INSUFFICIENT DATA' ? 'N/A' : msi.bullishPercent === null ? 'NEUTRAL' : `${msi.bullishPercent.toFixed(0)}% ${msi.classification}`}</strong>
                   <span className="text-[9px] text-gray-500">B {msi.bullishVotes} / S {msi.bearishVotes}</span>
                 </div>;
               })()}
