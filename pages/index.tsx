@@ -1921,6 +1921,7 @@ const openBinanceChart = (symbol: string) => {
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
+const [previous8amPhCloseFilter, setPrevious8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
 const [ph0745CandlePatternFilter, setPh0745CandlePatternFilter] = useState<'all' | 'DOJI' | 'SPINNING TOP' | 'BULLISH CANDLE' | 'BEARISH CANDLE' | 'NO DATA'>('all');
 const [ema14InsideEMA70EMA200Filter, setEma14InsideEMA70EMA200Filter] = useState<'all' | 'inside' | 'outside' | 'na'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
@@ -2161,6 +2162,18 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (!Number.isFinite(change)) return false;
     if (priceChange24hFilter === 'green' && change <= 0) return false;
     if (priceChange24hFilter === 'red' && change >= 0) return false;
+  }
+
+  // Previous 8AM PH Close filter compares the live/current price against the
+  // fixed close of the previous completed 07:45–08:00 AM PH candle.
+  // The reference does not roll forward during the active 8AM–8AM PH session.
+  if (previous8amPhCloseFilter !== 'all') {
+    const previousCloseStatus = String(s.phPreviousCloseLiveStatus ?? '').toUpperCase();
+    if (previous8amPhCloseFilter === 'na') {
+      if (previousCloseStatus !== 'REFERENCE UNAVAILABLE') return false;
+    } else if (previousCloseStatus !== previous8amPhCloseFilter.toUpperCase()) {
+      return false;
+    }
   }
 
   // 07:45–08:00 AM PH candle-pattern filter is independent from all price filters.
@@ -2456,7 +2469,7 @@ useEffect(() => {
   setZoneTradePage(0);
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, timeframe,
-    priceChange24hFilter, todayPhChangeFilter, fundingRateFilter, mtfAlignmentFilter,
+    priceChange24hFilter, todayPhChangeFilter, previous8amPhCloseFilter, fundingRateFilter, mtfAlignmentFilter,
     mtfTrendDirectionFilter, previousDivergence15mFilter, previousDivergence2hFilter,
     previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
     rsi14Filter, touchedEMA200Filter,
@@ -5387,6 +5400,53 @@ latestRSI,
       </p>
     </div>
 
+    {/* 🇵🇭 Previous 8AM PH Close — live price above/below filter */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">🇵🇭 Current Price vs Previous 8AM PH Close:</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All'],
+          ['above', 'Above Previous 8AM Close'],
+          ['below', 'Below Previous 8AM Close'],
+          ['equal', 'Equal to Previous 8AM Close'],
+          ['na', 'No Data'],
+        ] as const).map(([value, label]) => {
+          const count = value === 'all'
+            ? signals.length
+            : signals.filter((item) => {
+                const status = String(item.phPreviousCloseLiveStatus ?? '').toUpperCase();
+                if (value === 'na') return status === 'REFERENCE UNAVAILABLE';
+                return status === value.toUpperCase();
+              }).length;
+          const active = previous8amPhCloseFilter === value;
+          const activeClass = value === 'above' ? 'bg-green-600 text-white border-green-400'
+            : value === 'below' ? 'bg-red-600 text-white border-red-400'
+            : value === 'equal' ? 'bg-yellow-600 text-white border-yellow-400'
+            : value === 'na' ? 'bg-gray-600 text-white border-gray-400'
+            : 'bg-indigo-600 text-white border-indigo-400';
+          const inactiveClass = value === 'above' ? 'bg-gray-800 text-green-300 border-green-700 hover:bg-gray-700'
+            : value === 'below' ? 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'
+            : value === 'equal' ? 'bg-gray-800 text-yellow-300 border-yellow-700 hover:bg-gray-700'
+            : value === 'na' ? 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
+            : 'bg-gray-800 text-indigo-300 border-indigo-700 hover:bg-gray-700';
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setPrevious8amPhCloseFilter(value)}
+              aria-pressed={active}
+              className={`px-3 py-1.5 rounded border font-semibold transition-colors ${active ? activeClass : inactiveClass}`}
+            >
+              {label} ({count})
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-gray-500 mt-1">
+        Compares the live current price with the fixed close of the previous completed 07:45–08:00 AM Philippine-time 15m candle. The reference stays unchanged throughout the active 8AM–8AM PH session.
+      </p>
+    </div>
+
     {/* EMA14 position relative to EMA70 and EMA200 — latest 15m candle */}
     <div>
       <p className="text-gray-400 mb-2 font-semibold">15m EMA14 Position Between EMA70–EMA200:</p>
@@ -5682,6 +5742,7 @@ latestRSI,
           setRsi14Filter('all');
           setPriceChange24hFilter('all');
           setTodayPhChangeFilter('all');
+          setPrevious8amPhCloseFilter('all');
           setPh0745CandlePatternFilter('all');
           setEma14InsideEMA70EMA200Filter('all');
           setFoundationConditionFilter('all');
