@@ -703,11 +703,11 @@ type MSIResult = {
 };
 
 /**
- * Market Sentiment Index: one vote per independent category.
+ * Market Sentiment Index: one vote per independent category, using existing scanner data only.
  * A category can contribute at most one bullish, bearish, or neutral vote.
  * Missing/unavailable categories are omitted from the vote denominator.
  */
-function calculateCoinMSI(signal: any): MSIResult {
+function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   const votes: MSIVote[] = [];
   const addBooleanVote = (bullish: any, bearish: any) => {
     if (bullish === true && bearish === true) votes.push('neutral');
@@ -759,7 +759,48 @@ function calculateCoinMSI(signal: any): MSIResult {
   const rsi = rawRsi == null || rawRsi === '' ? Number.NaN : Number(rawRsi);
   votes.push(Number.isFinite(rsi) ? (rsi > 50 ? 'bullish' : rsi < 50 ? 'bearish' : 'neutral') : null);
 
-  // 8. Reversal evidence: vote for the direction of the REVERSAL, not the
+  // 8. RSI14 momentum condition: consolidate the scanner's existing
+  // per-timeframe strengthening/weakening states into ONE category vote.
+  const rsiChangeItems = ['15m', '2h', '4h', '1d', '1M']
+    .map(tf => signal?.multiTimeframeAlignment?.[tf]?.rsi14Change?.status)
+    .map((value: any) => String(value ?? '').toUpperCase())
+    .filter((value: string) => value === 'STRENGTHENING' || value === 'WEAKENING');
+  if (rsiChangeItems.length) {
+    const strengthening = rsiChangeItems.filter((value: string) => value === 'STRENGTHENING').length;
+    const weakening = rsiChangeItems.filter((value: string) => value === 'WEAKENING').length;
+    votes.push(strengthening > weakening ? 'bullish' : weakening > strengthening ? 'bearish' : 'neutral');
+  } else votes.push(null);
+
+  // 9. EMA / trend alignment: reuse existing per-timeframe alignment results.
+  const alignmentItems = ['15m', '2h', '4h', '1d', '1M']
+    .map(tf => signal?.multiTimeframeAlignment?.[tf]?.aligned)
+    .filter((value: any) => typeof value === 'boolean');
+  if (alignmentItems.length) {
+    const alignedCount = alignmentItems.filter((value: boolean) => value).length;
+    const opposedCount = alignmentItems.length - alignedCount;
+    votes.push(alignedCount > opposedCount ? 'bullish' : opposedCount > alignedCount ? 'bearish' : 'neutral');
+  } else votes.push(null);
+
+  // 10. Philippine session close references: combine the existing live
+  // statuses against previous and lagged 08:00 PH closes into one vote.
+  const referenceStatuses = [signal?.phPreviousCloseLiveStatus, signal?.phLaggedCloseLiveStatus]
+    .map((value: any) => String(value ?? '').toUpperCase())
+    .filter((value: string) => value === 'ABOVE' || value === 'BELOW' || value === 'AT REFERENCE');
+  if (referenceStatuses.length) {
+    const above = referenceStatuses.filter((value: string) => value === 'ABOVE').length;
+    const below = referenceStatuses.filter((value: string) => value === 'BELOW').length;
+    votes.push(above > below ? 'bullish' : below > above ? 'bearish' : 'neutral');
+  } else votes.push(null);
+
+  // 11. Funding positioning risk: only extreme funding is directional
+  // contrarian evidence; ordinary positive/negative funding is neutral.
+  if (typeof fundingRate === 'number' && Number.isFinite(fundingRate)) {
+    const EXTREME_FUNDING_RATE = 0.0005; // 0.05%
+    votes.push(fundingRate >= EXTREME_FUNDING_RATE ? 'bearish'
+      : fundingRate <= -EXTREME_FUNDING_RATE ? 'bullish' : 'neutral');
+  } else votes.push(null);
+
+  // 12. Reversal evidence: vote for the direction of the REVERSAL, not the
   // direction named by the original trend. detectBullishToBearish() returns
   // a bearish trade signal; detectBearishToBullish() returns a bullish one.
   const bearishReversalSignal = signal?.bullishReversal?.signal === true || signal?.bullishReversal === true;
@@ -2294,7 +2335,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (priceChange24hFilter === 'red' && change >= 0) return false;
   }
 
-  // MSI filter uses the scanner's existing eight-category Market Sentiment Index.
+  // MSI filter uses the scanner's expanded existing-data Market Sentiment Index.
   if (msiFilter !== 'all') {
     const classification = calculateCoinMSI(s).classification;
     const expected = ({
@@ -2826,12 +2867,12 @@ const msiSnapshot = useMemo(() => {
   const bySymbol = new Map<string, MSIResult>();
   const results: MSIResult[] = [];
   for (const signal of signals) {
-    const result = calculateCoinMSI(signal);
+    const result = calculateCoinMSI(signal, fundingRates[signal.symbol]);
     bySymbol.set(signal.symbol, result);
     results.push(result);
   }
   return { bySymbol, overall: aggregateMSIResults(results) };
-}, [signals]);
+}, [signals, fundingRates]);
 const overallMarketMSI = msiSnapshot.overall;
 
 // Dashboard counts intentionally use the complete analyzed signal set,
