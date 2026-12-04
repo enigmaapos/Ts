@@ -7690,11 +7690,12 @@ latestRSI,
       </div>
       {zoneTradeExpanded && <>
         <p className="text-[11px] text-emerald-300 mb-2">On-demand trade-plan analysis is enabled. Results populate progressively during the next scanner cycle using the candle data already fetched by the main scanner. The 4H Market Context / Phase column separates the prevailing 4H trend from the 15M trade direction: an opposite-direction signal is a countertrend possibility, not proof that the 4H trend has reversed.</p>
+        <p className="text-[11px] text-amber-200 mb-2"><strong>Overall MSI Alignment:</strong> compares each Table 5 BUY / SELL setup with the broader market MSI. A BUY during bearish MSI or SELL during bullish MSI is labelled COUNTERTREND and calls for stronger local confirmation. MSI alignment is contextual only: it does not change the trade direction, entry trigger, stop-loss, targets, or setup status, and it never automatically flips BUY into SELL (or vice versa). When MSI is mixed or unavailable, the column reports no clear alignment.</p>
         <p className="text-xs text-gray-500 mb-2">Signal guide: <strong>Resistance breakout</strong> = BUY continuation watch. <strong>Support breakdown</strong> = SELL continuation watch. <strong>Potential fake breakout/breakdown</strong> means live price has returned inside the crossed 4H zone; a completed 15M reclaim candle is still required. <strong>Confirmed resistance fakeout</strong> = SELL. <strong>Confirmed support breakdown failure</strong> = BUY. A wick alone does not confirm a breakout. Entry requires live price to cross the trigger. Pending setups expire after four 15M candles. TP1 must offer at least 1:1.5 R:R. Levels are analytical references, not guaranteed fills or returns.</p>
         <div className="overflow-auto max-h-[55vh]">
-          <table className="w-full min-w-[1900px] text-xs border-collapse">
+          <table className="w-full min-w-[2050px] text-xs border-collapse">
             <thead className="sticky top-0 bg-gray-800 text-emerald-300"><tr>
-              <th className="p-2 text-left">Symbol</th><th className="p-2">Trade Direction</th><th className="p-2">4H Market Context / Phase</th><th className="p-2">15M Trendline / Zone Pressure</th><th className="p-2">15M Reversal Pattern</th><th className="p-2">4H Zone Break / Failure Stage</th><th className="p-2">15M Entry Trigger</th>
+              <th className="p-2 text-left">Symbol</th><th className="p-2">Trade Direction</th><th className="p-2">Overall MSI Alignment</th><th className="p-2">4H Market Context / Phase</th><th className="p-2">15M Trendline / Zone Pressure</th><th className="p-2">15M Reversal Pattern</th><th className="p-2">4H Zone Break / Failure Stage</th><th className="p-2">15M Entry Trigger</th>
               <th className="p-2">4H Stop-loss</th><th className="p-2">4H TP1</th><th className="p-2">4H TP2</th>
               <th className="p-2">4H TP3</th><th className="p-2">4H R:R</th><th className="p-2">Status</th>
             </tr></thead>
@@ -7718,6 +7719,20 @@ latestRSI,
                   const fmtRR = (target: any) => target && Number.isFinite(target.riskReward) ? `1:${Number(target.riskReward).toFixed(2)}` : '—';
                   const opportunity = p.status === 'ENTRY TRIGGERED';
                   const sell = p.direction === 'SELL';
+                  const marketClass = String(overallMarketMSI.classification ?? 'INSUFFICIENT DATA').toUpperCase();
+                  const marketIsBearish = marketClass.includes('BEARISH');
+                  const marketIsBullish = marketClass.includes('BULLISH');
+                  const hasDirectionalMarketMSI = marketIsBearish || marketIsBullish;
+                  const isCountertrend = hasDirectionalMarketMSI &&
+                    ((p.direction === 'BUY' && marketIsBearish) || (p.direction === 'SELL' && marketIsBullish));
+                  const marketAlignmentLabel = !p.direction ? 'NO TRADE DIRECTION' :
+                    !hasDirectionalMarketMSI ? 'NO CLEAR MSI ALIGNMENT' :
+                    isCountertrend ? `COUNTERTREND ${p.direction}` : `MSI-ALIGNED ${p.direction}`;
+                  const marketAlignmentDetail = !p.direction ? 'No directional setup to compare' :
+                    !hasDirectionalMarketMSI ? `Overall MSI: ${marketClass}` :
+                    isCountertrend
+                      ? `Overall ${marketClass}; require stronger local confirmation. Do not automatically reverse this setup.`
+                      : `Overall ${marketClass}; direction agrees with broader market sentiment.`;
                   return <tr key={s.symbol} className="border-t border-gray-700 hover:bg-gray-800/70">
                     <td className="p-2 font-semibold whitespace-nowrap">
                       <button type="button" onClick={() => toggleFavorite(s.symbol)}
@@ -7728,6 +7743,10 @@ latestRSI,
                       </button><button type="button" onClick={() => openBinanceChart(s.symbol)} className="text-cyan-300 hover:text-cyan-200 hover:underline" title={`Open ${s.symbol} on Binance Futures`}>{s.symbol}</button>
                     </td>
                     <td className={`p-2 text-center font-bold ${sell ? 'text-red-400' : p.direction === 'BUY' ? 'text-green-400' : 'text-gray-400'}`}>{p.direction ?? '—'}</td>
+                    <td className="p-2 text-center min-w-[190px]">
+                      <div className={`font-bold ${isCountertrend ? 'text-amber-300' : hasDirectionalMarketMSI ? 'text-cyan-300' : 'text-gray-400'}`}>{marketAlignmentLabel}</div>
+                      <div className="text-[10px] text-gray-500 whitespace-normal mt-1">{marketAlignmentDetail}</div>
+                    </td>
                     <td className="p-2 text-center min-w-[190px]">
                       <div className={`font-semibold ${p.trendRegime === 'BULLISH' ? 'text-green-300' : p.trendRegime === 'BEARISH' ? 'text-red-300' : 'text-yellow-300'}`}>
                         {p.marketContext ?? (p.trendRegime ? `${p.trendRegime} 4H TREND` : '4H TREND UNAVAILABLE')}
