@@ -792,10 +792,10 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
   const dailyClose = String(signal?.multiTimeframeAlignment?.['1d']?.previousClose ?? '').toLowerCase();
   votes.push(dailyClose === 'green' ? 'bullish' : dailyClose === 'red' ? 'bearish' : dailyClose === 'neutral' ? 'neutral' : null);
 
-  // 4. Rolling 24h price direction.
-  const rawChange24h = signal?.priceChangePercent;
-  const change24h = rawChange24h == null || rawChange24h === '' ? Number.NaN : Number(rawChange24h);
-  votes.push(Number.isFinite(change24h) ? (change24h > 0 ? 'bullish' : change24h < 0 ? 'bearish' : 'neutral') : null);
+  // 4. Reserved for the market-wide 24H breadth category.
+  // The per-coin 24H direction is deliberately not voted here, preventing
+  // the same price-change data from being counted twice in Overall MSI.
+  votes.push(null);
 
   // 5. Breakout category.
   addBooleanVote(signal?.bullishBreakout, signal?.bearishBreakout);
@@ -884,16 +884,7 @@ function calculateCoinMSI(signal: any, fundingRate?: number): MSIResult {
  * Overall sentiment gives each eligible coin equal influence, rather than
  * allowing coins with more available fields to dominate the aggregate.
  */
-function aggregateMSIResults(results: MSIResult[]): MSIResult {
-  const totals = results.reduce((acc, result) => {
-    acc.bullishVotes += result.bullishVotes;
-    acc.bearishVotes += result.bearishVotes;
-    acc.neutralVotes += result.neutralVotes;
-    acc.availableCategories += result.availableCategories;
-    acc.directionalVotes += result.directionalVotes;
-    return acc;
-  }, { bullishVotes: 0, bearishVotes: 0, neutralVotes: 0, availableCategories: 0, directionalVotes: 0 });
-
+function aggregateMSIResults(results: MSIResult[], breadthVote: MSIVote = null): MSIResult {
   const eligible = results.filter(result =>
     result.availableCategories >= MSI_MIN_CATEGORIES &&
     result.directionalVotes >= MSI_MIN_DIRECTIONAL_VOTES &&
@@ -901,16 +892,36 @@ function aggregateMSIResults(results: MSIResult[]): MSIResult {
     result.bearishPercent !== null
   );
 
-  // Per-coin normalized averages prevent a coin with more loaded fields from
-  // receiving more weight in the overall market sentiment.
+  // Each eligible coin receives the same single market-wide breadth vote.
+  // Its individual 24H price-direction vote is omitted above, so this signal
+  // is counted once rather than duplicated at coin and market level.
+  const totals = eligible.reduce((acc, result) => {
+    acc.bullishVotes += result.bullishVotes + (breadthVote === 'bullish' ? 1 : 0);
+    acc.bearishVotes += result.bearishVotes + (breadthVote === 'bearish' ? 1 : 0);
+    acc.neutralVotes += result.neutralVotes + (breadthVote === 'neutral' ? 1 : 0);
+    acc.availableCategories += result.availableCategories + (breadthVote !== null ? 1 : 0);
+    acc.directionalVotes += result.directionalVotes + (breadthVote === 'bullish' || breadthVote === 'bearish' ? 1 : 0);
+    return acc;
+  }, { bullishVotes: 0, bearishVotes: 0, neutralVotes: 0, availableCategories: 0, directionalVotes: 0 });
+
+  // Normalize each coin's contribution before averaging, preserving equal
+  // coin influence even when some scanner fields are unavailable.
   const bullishPercent = eligible.length
-    ? eligible.reduce((sum, result) => sum + (result.bullishPercent ?? 0), 0) / eligible.length
+    ? eligible.reduce((sum, result) => {
+        const votes = result.bullishVotes + (breadthVote === 'bullish' ? 1 : 0);
+        const available = result.availableCategories + (breadthVote !== null ? 1 : 0);
+        return sum + (available ? votes / available * 100 : 0);
+      }, 0) / eligible.length
     : null;
   const bearishPercent = eligible.length
-    ? eligible.reduce((sum, result) => sum + (result.bearishPercent ?? 0), 0) / eligible.length
+    ? eligible.reduce((sum, result) => {
+        const votes = result.bearishVotes + (breadthVote === 'bearish' ? 1 : 0);
+        const available = result.availableCategories + (breadthVote !== null ? 1 : 0);
+        return sum + (available ? votes / available * 100 : 0);
+      }, 0) / eligible.length
     : null;
   const averageCoverage = eligible.length
-    ? eligible.reduce((sum, result) => sum + result.availableCategories, 0) / eligible.length
+    ? eligible.reduce((sum, result) => sum + result.availableCategories + (breadthVote !== null ? 1 : 0), 0) / eligible.length
     : 0;
   const directionalVotes = totals.directionalVotes;
   const directionalAgreement = bullishPercent !== null && bearishPercent !== null && bullishPercent + bearishPercent > 0
@@ -933,7 +944,7 @@ function aggregateMSIResults(results: MSIResult[]): MSIResult {
     bullishPercent,
     bearishPercent,
     directionalAgreement,
-    dataCoverage: averageCoverage / MSI_CATEGORY_COUNT,
+    dataCoverage: averageCoverage / (MSI_CATEGORY_COUNT + 1),
     eligibleCoins: eligible.length,
     score: bullishPercent,
     classification
@@ -2943,8 +2954,46 @@ return {
 };
 }, [filteredSignals, fundingRates, activeFuturesSymbols]);
 
-// Compute MSI exactly once per analyzed coin per signal snapshot. Both the
-// market aggregate and row cells reuse this same result map.
+// 24H market breadth reuses each analyzed coin's existing rolling 24H change
+// and funding rate. It adds no network requests or candle calculations.
+const marketBreadth = useMemo(() => {
+  let winners = 0;
+  let stable = 0;
+  let losers = 0;
+  let positiveFunding = 0;
+  let negativeFunding = 0;
+  let neutralFunding = 0;
+  let fundingAvailable = 0;
+  for (const signal of signals) {
+    const change = signal?.priceChangePercent == null || signal.priceChangePercent === ''
+      ? Number.NaN : Number(signal.priceChangePercent);
+    if (!Number.isFinite(change)) continue;
+    if (change >= 5) winners += 1;
+    else if (change <= -5) losers += 1;
+    else stable += 1;
+    const rate = fundingRates[signal.symbol];
+    if (typeof rate === 'number' && Number.isFinite(rate)) {
+      fundingAvailable += 1;
+      if (rate > 0) positiveFunding += 1;
+      else if (rate < 0) negativeFunding += 1;
+      else neutralFunding += 1;
+    }
+  }
+  const total = winners + stable + losers;
+  const vote: MSIVote = total === 0 ? null : winners > losers ? 'bullish' : losers > winners ? 'bearish' : 'neutral';
+  const winnerPercent = total ? winners / total * 100 : null;
+  const stablePercent = total ? stable / total * 100 : null;
+  const loserPercent = total ? losers / total * 100 : null;
+  const fundingContext = losers > winners && positiveFunding > negativeFunding
+    ? 'Bearish risk: more strong losers and positive funding; longs are paying shorts.'
+    : winners > losers && negativeFunding > positiveFunding
+      ? 'Bullish potential: more strong winners and negative funding; shorts are paying longs.'
+      : 'Mixed funding context: price breadth and funding do not show the same strong crowding signal.';
+  return { winners, stable, losers, total, winnerPercent, stablePercent, loserPercent, positiveFunding, negativeFunding, neutralFunding, fundingAvailable, fundingContext, vote };
+}, [signals, fundingRates]);
+
+// Compute MSI exactly once per analyzed coin per signal snapshot. The
+// market-wide breadth vote replaces the per-coin 24H direction vote in Overall MSI.
 const msiSnapshot = useMemo(() => {
   const bySymbol = new Map<string, MSIResult>();
   const results: MSIResult[] = [];
@@ -2953,8 +3002,8 @@ const msiSnapshot = useMemo(() => {
     bySymbol.set(signal.symbol, result);
     results.push(result);
   }
-  return { bySymbol, overall: aggregateMSIResults(results) };
-}, [signals, fundingRates]);
+  return { bySymbol, overall: aggregateMSIResults(results, marketBreadth.vote) };
+}, [signals, fundingRates, marketBreadth.vote]);
 const overallMarketMSI = msiSnapshot.overall;
 
 // Market-bias transition monitor. It observes already-computed MSI snapshots;
@@ -5650,42 +5699,20 @@ latestRSI,
 	    
   <div className="min-h-screen bg-gray-950 text-white p-4 overflow-auto scanner-shell">
     <style>{`
-      .scanner-shell { --ui-control-height: 36px; --ui-radius: 9px; --ui-border: #293548; --ui-surface: #0f172a; --ui-surface-hover: #1e293b; --ui-panel: rgba(15,23,42,.88); --ui-muted: #94a3b8; --ui-accent: #38bdf8; --ui-positive: #34d399; --ui-negative: #fb7185; color:#e2e8f0; background:radial-gradient(ellipse at 50% -15%,rgba(14,116,144,.16),transparent 42%),linear-gradient(180deg,#070d18 0%,#0b1220 48%,#080e19 100%) !important; padding:22px clamp(14px,2vw,30px) 36px !important; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
-      .scanner-shell > h2 { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin:0 0 18px !important; padding:18px 22px; border:1px solid #26364a; border-radius:16px; background:linear-gradient(110deg,rgba(15,30,49,.98),rgba(13,24,40,.9)); box-shadow:0 12px 34px rgba(0,0,0,.22); font-size:clamp(20px,2vw,27px) !important; letter-spacing:-.035em; }
-      .scanner-shell > h2::before { content:'MARKET INTELLIGENCE TERMINAL'; display:block; width:100%; margin-bottom:-8px; color:#6f91ad; font-size:9px; font-weight:800; letter-spacing:.19em; }
-      .scanner-shell > h2 span { color:#f8fafc !important; }
-      .scanner-shell .rounded-lg, .scanner-shell .rounded-xl { border-radius:13px !important; }
-      .scanner-shell .border-gray-700, .scanner-shell .border-gray-600 { border-color:#29384b !important; }
-      .scanner-shell .bg-gray-800, .scanner-shell .bg-gray-800\/70, .scanner-shell .bg-gray-800\/80 { background-color:#111d2e !important; }
-      .scanner-shell .bg-gray-900 { background-color:rgba(13,23,38,.92) !important; }
-      .scanner-shell .shadow-sm, .scanner-shell .shadow-md { box-shadow:0 8px 24px rgba(0,0,0,.16) !important; }
-      .scanner-shell .text-gray-400 { color:#9aacc0 !important; }
-      .scanner-shell .text-gray-500 { color:#71849a !important; }
-      .scanner-shell .text-yellow-400, .scanner-shell .text-yellow-300 { color:#fbbf24 !important; }
-      .scanner-shell .rounded-lg.border, .scanner-shell .rounded-xl.border { box-shadow:0 8px 22px rgba(0,0,0,.13); }
-      .scanner-shell button:not(td button) { min-height:34px; border-radius:8px !important; padding:7px 11px; font-size:11px; font-weight:700; line-height:1.2; letter-spacing:.015em; border-width:1px; transition:background-color .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease,transform .15s ease; }
-      .scanner-shell button:not(td button):focus-visible, .scanner-shell select:focus-visible, .scanner-shell input:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
-      .scanner-shell button:not(td button):disabled { cursor:not-allowed; opacity:.42; transform:none; }
-      .scanner-shell select, .scanner-shell input:not([type=checkbox]):not([type=radio]), .scanner-shell textarea { min-height:35px; border-radius:8px !important; border:1px solid #33465d; background:#0b1626; color:#e2e8f0; padding:7px 10px; font-size:12px; line-height:1.25; }
-      .scanner-shell select:hover, .scanner-shell input:not([type=checkbox]):not([type=radio]):hover, .scanner-shell textarea:hover { border-color:#5682a8; }
-      .scanner-shell button:not(td button):hover:not(:disabled) { filter:brightness(1.1); box-shadow:0 4px 14px rgba(0,0,0,.18); }
-      .scanner-shell button:not(td button):active:not(:disabled) { transform:translateY(1px); }
-      .scanner-shell table { border-collapse:separate; border-spacing:0; }
-      .scanner-shell th { font-size:10px; letter-spacing:.075em; text-transform:uppercase; color:#b6c8da; background:#142338; }
-      .scanner-shell td { font-variant-numeric:tabular-nums; border-color:#223248 !important; }
-      .scanner-shell thead th { padding:10px 9px !important; border-color:#2a3c53 !important; }
-      .scanner-shell tbody tr:nth-child(even) { background:rgba(18,31,49,.42); }
-      .scanner-shell tbody tr:hover { background:rgba(30,64,91,.28); }
-      .scanner-shell .overflow-auto.max-h-\[80vh\] { border:1px solid #2b3c52; border-radius:13px; background:#0b1422; box-shadow:0 12px 30px rgba(0,0,0,.2); }
-      .scanner-shell .overflow-auto.max-h-\[80vh\]::-webkit-scrollbar, .scanner-shell .overflow-y-auto::-webkit-scrollbar { width:9px; height:9px; }
-      .scanner-shell .overflow-auto.max-h-\[80vh\]::-webkit-scrollbar-thumb, .scanner-shell .overflow-y-auto::-webkit-scrollbar-thumb { background:#334a63; border-radius:10px; }
-      .scanner-shell .grid { align-items:stretch; }
-      .scanner-shell .text-\[10px\] { line-height:1.45; }
-      .scanner-shell .text-\[11px\] { line-height:1.45; }
-      .scanner-shell .sticky.top-0 { backdrop-filter:blur(12px); }
-      @media (min-width:1280px) { .scanner-shell { padding-left:30px !important; padding-right:30px !important; } .scanner-shell .overflow-auto.max-h-\[80vh\] { max-height:calc(100vh - 290px); } }
-      @media (max-width:640px) { .scanner-shell { padding:10px !important; } .scanner-shell > h2 { padding:14px; font-size:19px !important; } .scanner-shell button:not(td button) { min-height:33px; padding:6px 9px; font-size:10px; } }
-      @media (prefers-reduced-motion:reduce) { .scanner-shell *, .scanner-shell *::before, .scanner-shell *::after { transition-duration:.01ms !important; animation-duration:.01ms !important; } }
+      .scanner-shell { --ui-control-height: 36px; --ui-radius: 9px; --ui-border: #374151; --ui-surface: #111827; --ui-surface-hover: #1f2937; }
+      .scanner-shell button:not(td button) { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; padding: 7px 12px; font-size: 12px; font-weight: 650; line-height: 1.2; letter-spacing: .01em; border-width: 1px; transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease; }
+      .scanner-shell button:not(td button):focus-visible, .scanner-shell select:focus-visible, .scanner-shell input:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+      .scanner-shell button:not(td button):disabled { cursor: not-allowed; opacity: .42; transform: none; }
+      .scanner-shell select, .scanner-shell input:not([type=checkbox]):not([type=radio]), .scanner-shell textarea { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; border: 1px solid var(--ui-border); background-color: var(--ui-surface); color: #f9fafb; padding: 7px 10px; font-size: 12px; line-height: 1.25; }
+      .scanner-shell select:hover, .scanner-shell input:not([type=checkbox]):not([type=radio]):hover, .scanner-shell textarea:hover { border-color: #64748b; }
+      .scanner-shell button:not(td button):hover:not(:disabled) { filter: brightness(1.08); }
+      .scanner-shell button:not(td button):active:not(:disabled) { transform: translateY(1px); }
+      .scanner-shell table { border-collapse: separate; border-spacing: 0; }
+      .scanner-shell th { font-size: 11px; letter-spacing: .035em; text-transform: uppercase; }
+      .scanner-shell td { font-variant-numeric: tabular-nums; }
+      .scanner-shell :is(.rounded-lg, .rounded-xl) { border-radius: 12px; }
+      @media (max-width: 640px) { .scanner-shell { padding: 10px; } .scanner-shell button:not(td button) { min-height: 34px; padding: 6px 9px; font-size: 11px; } }
+      @media (prefers-reduced-motion: reduce) { .scanner-shell *, .scanner-shell *::before, .scanner-shell *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
     `}</style>
     <h2 className="text-2xl font-bold text-yellow-400 mb-4 tracking-wide">
   ⏱ Current Timeframe: <span className="text-white">{timeframe.toUpperCase()}</span>
@@ -5770,7 +5797,7 @@ latestRSI,
 </div>
 <p className="text-[11px] text-gray-500 -mt-2 mb-3">1M uses Binance calendar-month candles. EMA70/EMA100/EMA200 and Main Trend show N/A when the symbol does not have enough monthly history; no trend is inferred from insufficient data.</p>
 
-<div className="grid grid-cols-1 gap-4 mb-4">
+<div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4 mb-4">
   {/* 🟢 Filter Controls Section */}
   <div className="flex flex-col gap-4 text-sm">
 
@@ -6417,7 +6444,7 @@ latestRSI,
   </div>
 
 {/* 📊 Summary Panel */}
-<div className="w-full min-w-0 bg-gray-900 border border-gray-700 rounded-xl p-4 text-white text-sm shadow-md">
+<div className="sticky top-0 z-30 bg-gray-900 border border-gray-700 rounded-xl p-4 text-white text-sm shadow-md">
   <div className="flex flex-col gap-3">
 
     {/* 📈 Trend Counts */}
@@ -6467,6 +6494,44 @@ latestRSI,
       </div>
 	</div>
 
+{/* 📊 24H Market Breadth Distribution — uses existing scanner price-change and funding data. */}
+<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div className="text-white text-sm font-semibold">📊 24H Price Change Distribution</div>
+    <span className="text-[10px] text-gray-500">All analyzed coins · independent of table filters</span>
+  </div>
+  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+    <div className="rounded bg-gray-800 p-3">
+      <div className="text-xs text-green-400 font-semibold">📈 Strong winners (≥ +5%)</div>
+      <div className="text-2xl font-bold text-green-400 tabular-nums">{marketBreadth.winners.toLocaleString()}</div>
+      <div className="text-[11px] text-gray-400">{marketBreadth.winnerPercent === null ? '—' : `${marketBreadth.winnerPercent.toFixed(1)}%`}</div>
+    </div>
+    <div className="rounded bg-gray-800 p-3">
+      <div className="text-xs text-gray-300 font-semibold">➖ Mild movement (-5% to +5%)</div>
+      <div className="text-2xl font-bold text-gray-200 tabular-nums">{marketBreadth.stable.toLocaleString()}</div>
+      <div className="text-[11px] text-gray-400">{marketBreadth.stablePercent === null ? '—' : `${marketBreadth.stablePercent.toFixed(1)}%`}</div>
+    </div>
+    <div className="rounded bg-gray-800 p-3">
+      <div className="text-xs text-red-400 font-semibold">📉 Strong losers (≤ -5%)</div>
+      <div className="text-2xl font-bold text-red-400 tabular-nums">{marketBreadth.losers.toLocaleString()}</div>
+      <div className="text-[11px] text-gray-400">{marketBreadth.loserPercent === null ? '—' : `${marketBreadth.loserPercent.toFixed(1)}%`}</div>
+    </div>
+  </div>
+  <div className="mt-3 h-2 rounded-full overflow-hidden bg-gray-700 flex" aria-label="24 hour market breadth distribution">
+    {marketBreadth.winnerPercent !== null && <div className="h-full bg-green-500" style={{ width: `${marketBreadth.winnerPercent}%` }} />}
+    {marketBreadth.stablePercent !== null && <div className="h-full bg-gray-400" style={{ width: `${marketBreadth.stablePercent}%` }} />}
+    {marketBreadth.loserPercent !== null && <div className="h-full bg-red-500" style={{ width: `${marketBreadth.loserPercent}%` }} />}
+  </div>
+  <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[11px] text-gray-400">
+    <span>Scanned with valid 24H change: <b className="text-white">{marketBreadth.total.toLocaleString()}</b></span>
+    <span>Positive funding: <b className="text-green-300">{marketBreadth.positiveFunding.toLocaleString()}</b></span>
+    <span>Negative funding: <b className="text-red-300">{marketBreadth.negativeFunding.toLocaleString()}</b></span>
+    <span>Neutral funding: <b className="text-gray-200">{marketBreadth.neutralFunding.toLocaleString()}</b></span>
+  </div>
+  <div className="mt-2 text-xs text-gray-300">{marketBreadth.fundingContext}</div>
+  <div className="mt-1 text-[10px] text-gray-500">This market-wide breadth reading is one category in Overall MSI. The individual coin MSI does not separately vote on the same 24H price-change direction, avoiding double-counting. Funding is contextual, not a standalone directional confirmation.</div>
+</div>
+
 {/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
   <div className="text-white text-sm mb-2 font-semibold">📊 Overall Market Sentiment Index (MSI)</div>
@@ -6489,7 +6554,7 @@ latestRSI,
     {overallMarketMSI.bullishPercent !== null && <div className="bg-green-500 h-full" style={{ width: `${overallMarketMSI.bullishPercent}%` }} />}
     {overallMarketMSI.bearishPercent !== null && <div className="bg-red-500 h-full" style={{ width: `${overallMarketMSI.bearishPercent}%` }} />}
   </div>
-  <div className="text-[10px] text-gray-500 mt-2">12 existing-data categories; neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
+  <div className="text-[10px] text-gray-500 mt-2">12 existing-data categories per coin plus one market-wide 24H breadth category in Overall MSI; neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
   <div className="text-[10px] text-gray-400 mt-1">Strong labels require ≥8 available categories, ≥60% of all available categories in one direction, and ≥75% directional agreement. Regular labels require ≥45% of all available categories and ≥60% directional agreement.</div>
 </div>
 
