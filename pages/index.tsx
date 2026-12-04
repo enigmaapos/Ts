@@ -5770,7 +5770,7 @@ latestRSI,
 </div>
 <p className="text-[11px] text-gray-500 -mt-2 mb-3">1M uses Binance calendar-month candles. EMA70/EMA100/EMA200 and Main Trend show N/A when the symbol does not have enough monthly history; no trend is inferred from insufficient data.</p>
 
-<div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4 mb-4">
+<div className="grid grid-cols-1 gap-4 mb-4">
   {/* 🟢 Filter Controls Section */}
   <div className="flex flex-col gap-4 text-sm">
 
@@ -6417,7 +6417,7 @@ latestRSI,
   </div>
 
 {/* 📊 Summary Panel */}
-<div className="sticky top-0 z-30 bg-gray-900 border border-gray-700 rounded-xl p-4 text-white text-sm shadow-md">
+<div className="w-full min-w-0 bg-gray-900 border border-gray-700 rounded-xl p-4 text-white text-sm shadow-md">
   <div className="flex flex-col gap-3">
 
     {/* 📈 Trend Counts */}
