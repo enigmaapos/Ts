@@ -3426,8 +3426,8 @@ const signalCounts = useMemo(() => {
     // - 1M candles remain cached for 5 minutes because monthly analysis uses completed months.
     const BATCH_SIZE = 30;
     const MAX_CONCURRENT = 4;
-    const WAVE_DELAY_MS = 1000;
-    const BETWEEN_CYCLE_DELAY_MS = 1500;
+    const WAVE_DELAY_MS = 500; // Faster normal pacing between request waves
+    const BETWEEN_CYCLE_DELAY_MS = 750; // Shorter pause before the next scan batch
     const MAX_RETRIES = 3;
     const RATE_LIMIT_WEIGHT = 2400;
     const RATE_LIMIT_SOFT_CAP = 0.65;
