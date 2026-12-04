@@ -2178,6 +2178,8 @@ const [ema14InsideEMA70EMA200Filter, setEma14InsideEMA70EMA200Filter] = useState
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
 const [accumulationFilter, setAccumulationFilter] = useState<'all' | 'confirmed' | 'strong' | 'early-15m' | 'multi-timeframe'>('all');
 const [weakPumpDumpFilter, setWeakPumpDumpFilter] = useState<'all' | 'pump-no-strong' | 'dump-no-strong'>('all');
+const [accumulationSortOrder, setAccumulationSortOrder] = useState<'asc' | 'desc'>('desc');
+const [weakPumpDumpSortOrder, setWeakPumpDumpSortOrder] = useState<'asc' | 'desc'>('desc');
 const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
@@ -2579,9 +2581,19 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 // This avoids repeatedly recalculating derived values (notably RSI pump/dump
 // strength and funding-rate lookups) inside the O(n log n) comparator.
 const filteredAndSortedSignals = useMemo(() => {
+  const specializedSort = accumulationFilter !== 'all'
+    ? { key: 'accumulation', order: accumulationSortOrder as 'asc' | 'desc' }
+    : weakPumpDumpFilter !== 'all'
+      ? { key: 'pumpDump', order: weakPumpDumpSortOrder as 'asc' | 'desc' }
+      : null;
+
   const decorated = filteredSignals.map((signal: any, index: number) => ({
     signal,
-    value: getSortValue(signal, sortField),
+    value: specializedSort
+      ? (specializedSort.key === 'accumulation'
+          ? (Number.isFinite(Number(signal?.accumulation?.confidence)) ? Number(signal.accumulation.confidence) : null)
+          : getPumpDumpStrength(signal))
+      : getSortValue(signal, sortField),
     index,
   }));
   decorated.sort((a, b) => {
@@ -2602,10 +2614,11 @@ const filteredAndSortedSignals = useMemo(() => {
       result = String(a.signal.symbol ?? '').localeCompare(String(b.signal.symbol ?? ''));
     }
     if (result === 0) result = a.index - b.index;
-    return sortOrder === 'asc' ? result : -result;
+    const activeOrder = specializedSort?.order ?? sortOrder;
+    return activeOrder === 'asc' ? result : -result;
   });
   return decorated.map(item => item.signal);
-}, [filteredSignals, sortField, sortOrder]);
+}, [filteredSignals, sortField, sortOrder, accumulationFilter, weakPumpDumpFilter, accumulationSortOrder, weakPumpDumpSortOrder]);
 
 const eupRows = useMemo(() => {
   // EUP inherits the complete Main Scanner filter pipeline. This keeps both
@@ -6277,7 +6290,7 @@ latestRSI,
           ['early-15m', `Early 15M accumulation (${signalCounts.accumulationEarly15m})`],
           ['multi-timeframe', `2+ timeframe accumulation (${signalCounts.accumulationMultiTimeframe})`],
         ] as const).map(([value, label]) => (
-          <button key={value} type="button" onClick={() => setAccumulationFilter(value)}
+          <button key={value} type="button" onClick={() => { setWeakPumpDumpFilter('all'); setAccumulationFilter(value); }}
             aria-pressed={accumulationFilter === value}
             className={`px-3 py-1.5 rounded border text-xs font-semibold ${accumulationFilter === value ? 'bg-emerald-500 text-gray-950 border-emerald-300' : 'bg-gray-800 text-emerald-200 border-emerald-800 hover:bg-gray-700'}`}>
             {label}
@@ -6286,30 +6299,30 @@ latestRSI,
       </div>
       <p className="text-[10px] text-gray-500 mt-2">Strong = confirmed combined accumulation with at least 75% confidence. Early 15M = the 15M detector is positive, whether or not 1H/4H have confirmed. Multi-timeframe = at least two of 15M, 1H and 4H are positive. Symbols with incomplete accumulation data are excluded when a filter is active.</p>
       <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-gray-700">
-        <span className="text-[11px] text-gray-400">Sort filtered results by 24H change:</span>
-        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
-          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'desc'}
-          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'desc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
+        <span className="text-[11px] text-gray-400">Sort by accumulation confidence (%):</span>
+        <button type="button" onClick={() => setAccumulationSortOrder('desc')}
+          aria-pressed={accumulationSortOrder === 'desc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${accumulationSortOrder === 'desc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
           Highest → Lowest ↓
         </button>
-        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
-          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'asc'}
-          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'asc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
+        <button type="button" onClick={() => setAccumulationSortOrder('asc')}
+          aria-pressed={accumulationSortOrder === 'asc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${accumulationSortOrder === 'asc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
           Lowest → Highest ↑
         </button>
-      </div>
+            </div>
     </div>
 
     {/* Weak pump / dump filters */}
     <div className="border border-amber-800 rounded-lg p-3 bg-gray-900">
       <p className="text-amber-300 mb-2 font-semibold">↕️ Weak Pump / Dump Filters</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setWeakPumpDumpFilter(v => v === 'pump-no-strong' ? 'all' : 'pump-no-strong')}
+        <button type="button" onClick={() => { setAccumulationFilter('all'); setWeakPumpDumpFilter(v => v === 'pump-no-strong' ? 'all' : 'pump-no-strong'); }}
           aria-pressed={weakPumpDumpFilter === 'pump-no-strong'}
           className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpFilter === 'pump-no-strong' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-800 hover:bg-gray-700'}`}>
           PUMP — NO STRONG SIGNAL ({signalCounts.pumpNoStrong})
         </button>
-        <button type="button" onClick={() => setWeakPumpDumpFilter(v => v === 'dump-no-strong' ? 'all' : 'dump-no-strong')}
+        <button type="button" onClick={() => { setAccumulationFilter('all'); setWeakPumpDumpFilter(v => v === 'dump-no-strong' ? 'all' : 'dump-no-strong'); }}
           aria-pressed={weakPumpDumpFilter === 'dump-no-strong'}
           className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpFilter === 'dump-no-strong' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-800 hover:bg-gray-700'}`}>
           DUMP — NO STRONG SIGNAL ({signalCounts.dumpNoStrong})
@@ -6321,18 +6334,18 @@ latestRSI,
       </div>
       <p className="text-[10px] text-gray-500 mt-2">These filters show coins whose existing RSI lookback direction is pump or dump while the current signal classifier returns NO STRONG SIGNAL. They do not change the existing signal thresholds or create BUY/SELL recommendations.</p>
       <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-gray-700">
-        <span className="text-[11px] text-gray-400">Sort filtered results by 24H change:</span>
-        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
-          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'desc'}
-          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'desc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
+        <span className="text-[11px] text-gray-400">Sort by RSI pump/dump strength:</span>
+        <button type="button" onClick={() => setWeakPumpDumpSortOrder('desc')}
+          aria-pressed={weakPumpDumpSortOrder === 'desc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpSortOrder === 'desc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
           Highest → Lowest ↓
         </button>
-        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
-          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'asc'}
-          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'asc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
+        <button type="button" onClick={() => setWeakPumpDumpSortOrder('asc')}
+          aria-pressed={weakPumpDumpSortOrder === 'asc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpSortOrder === 'asc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
           Lowest → Highest ↑
         </button>
-      </div>
+            </div>
     </div>
 
     {/* ✅ Signal Filters Section */}
