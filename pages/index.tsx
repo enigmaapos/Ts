@@ -3091,6 +3091,7 @@ type MarketTransitionState = {
   bullishDelta: number | null;
   bearishDelta: number | null;
   consecutiveUpdates: number;
+  elapsedMs: number;
   isWarning: boolean;
 };
 const [marketTransition, setMarketTransition] = useState<MarketTransitionState>({
@@ -3101,10 +3102,20 @@ const [marketTransition, setMarketTransition] = useState<MarketTransitionState>(
   bullishDelta: null,
   bearishDelta: null,
   consecutiveUpdates: 0,
+  elapsedMs: 0,
   isWarning: false
 });
 const previousMarketMSIRef = useRef<MSIResult | null>(null);
-const transitionCandidateRef = useRef<{ key: string; count: number }>({ key: '', count: 0 });
+const transitionCandidateRef = useRef<{ key: string; count: number; startedAt: number }>({ key: '', count: 0, startedAt: 0 });
+const formatTransitionElapsed = (elapsedMs: number) => {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+};
 
 useEffect(() => {
   const current = overallMarketMSI;
@@ -3116,7 +3127,7 @@ useEffect(() => {
     current.bearishPercent === null ||
     current.eligibleCoins < 1
   ) {
-    transitionCandidateRef.current = { key: '', count: 0 };
+    transitionCandidateRef.current = { key: '', count: 0, startedAt: 0 };
     setMarketTransition({
       label: 'INSUFFICIENT DATA',
       detail: 'Not enough eligible coin data to evaluate market-bias transitions.',
@@ -3125,6 +3136,7 @@ useEffect(() => {
       bullishDelta: null,
       bearishDelta: null,
       consecutiveUpdates: 0,
+      elapsedMs: 0,
       isWarning: false
     });
     previousMarketMSIRef.current = current;
@@ -3146,6 +3158,7 @@ useEffect(() => {
       bullishDelta: null,
       bearishDelta: null,
       consecutiveUpdates: 0,
+      elapsedMs: 0,
       isWarning: false
     });
     return;
@@ -3190,8 +3203,11 @@ useEffect(() => {
 
   if (candidateKey) {
     const prior = transitionCandidateRef.current;
-    const count = prior.key === candidateKey ? prior.count + 1 : 1;
-    transitionCandidateRef.current = { key: candidateKey, count };
+    const sameCandidate = prior.key === candidateKey;
+    const count = sameCandidate ? prior.count + 1 : 1;
+    const startedAt = sameCandidate && prior.startedAt > 0 ? prior.startedAt : Date.now();
+    const elapsedMs = Math.max(0, Date.now() - startedAt);
+    transitionCandidateRef.current = { key: candidateKey, count, startedAt };
 
     if (candidateKey.endsWith('_CONFIRMED')) {
       earlyLabel = candidateKey === 'BEARISH_CONFIRMED' ? 'BEARISH CONFIRMED' : 'BULLISH CONFIRMED';
@@ -3211,10 +3227,11 @@ useEffect(() => {
       bullishDelta,
       bearishDelta,
       consecutiveUpdates: count,
+      elapsedMs,
       isWarning: !candidateKey.endsWith('_CONFIRMED')
     });
   } else {
-    transitionCandidateRef.current = { key: '', count: 0 };
+    transitionCandidateRef.current = { key: '', count: 0, startedAt: 0 };
     setMarketTransition({
       label: 'NO CLEAR TRANSITION',
       detail: 'Current sentiment changes do not meet the transition-warning threshold. Continue monitoring the next scanner snapshots.',
@@ -3223,6 +3240,7 @@ useEffect(() => {
       bullishDelta,
       bearishDelta,
       consecutiveUpdates: 0,
+      elapsedMs: 0,
       isWarning: false
     });
   }
@@ -6745,6 +6763,10 @@ latestRSI,
     {marketTransition.label}
   </div>
   <div className="text-xs text-gray-300">{marketTransition.detail}</div>
+  <div className="text-xs text-cyan-300 mt-1">
+    Transition duration: <span className="font-semibold tabular-nums">{marketTransition.elapsedMs > 0 ? formatTransitionElapsed(marketTransition.elapsedMs) : '—'}</span>
+    <span className="text-gray-500"> · measured from the first consecutive matching transition snapshot</span>
+  </div>
   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Previous bias</div><div className="text-white font-semibold">{marketTransition.previousClassification}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Current bias</div><div className="text-white font-semibold">{marketTransition.currentClassification}</div></div>
