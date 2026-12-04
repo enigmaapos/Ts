@@ -6285,6 +6285,19 @@ latestRSI,
         ))}
       </div>
       <p className="text-[10px] text-gray-500 mt-2">Strong = confirmed combined accumulation with at least 75% confidence. Early 15M = the 15M detector is positive, whether or not 1H/4H have confirmed. Multi-timeframe = at least two of 15M, 1H and 4H are positive. Symbols with incomplete accumulation data are excluded when a filter is active.</p>
+      <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-gray-700">
+        <span className="text-[11px] text-gray-400">Sort filtered results by 24H change:</span>
+        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
+          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'desc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'desc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
+          Highest → Lowest ↓
+        </button>
+        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
+          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'asc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'asc' ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-gray-800 text-emerald-300 border-emerald-800 hover:bg-gray-700'}`}>
+          Lowest → Highest ↑
+        </button>
+      </div>
     </div>
 
     {/* Weak pump / dump filters */}
@@ -6307,6 +6320,19 @@ latestRSI,
         </button>
       </div>
       <p className="text-[10px] text-gray-500 mt-2">These filters show coins whose existing RSI lookback direction is pump or dump while the current signal classifier returns NO STRONG SIGNAL. They do not change the existing signal thresholds or create BUY/SELL recommendations.</p>
+      <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-gray-700">
+        <span className="text-[11px] text-gray-400">Sort filtered results by 24H change:</span>
+        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('desc'); }}
+          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'desc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'desc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
+          Highest → Lowest ↓
+        </button>
+        <button type="button" onClick={() => { setSortField('priceChangePercent'); setSortOrder('asc'); }}
+          aria-pressed={sortField === 'priceChangePercent' && sortOrder === 'asc'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${sortField === 'priceChangePercent' && sortOrder === 'asc' ? 'bg-amber-600 text-white border-amber-400' : 'bg-gray-800 text-amber-300 border-amber-800 hover:bg-gray-700'}`}>
+          Lowest → Highest ↑
+        </button>
+      </div>
     </div>
 
     {/* ✅ Signal Filters Section */}
