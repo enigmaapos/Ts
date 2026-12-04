@@ -3193,7 +3193,7 @@ type TimeframeMarketState = {
   rsiStrength: string;
 };
 const timeframeMarketSnapshot = useMemo(() => {
-  const timeframes = ['2h', '4h', '1d'];
+  const timeframes = ['15m', '2h', '4h', '1d'];
   const result: Record<string, TimeframeMarketState> = {};
   for (const timeframe of timeframes) {
     let bullishCount = 0;
@@ -3239,7 +3239,7 @@ const previousTimeframeSnapshotRef = useRef<Record<string, TimeframeMarketState>
 
 useEffect(() => {
   const previous = previousTimeframeSnapshotRef.current;
-  const rows = ['2h', '4h', '1d'].map((timeframe) => {
+  const rows = ['15m', '2h', '4h', '1d'].map((timeframe) => {
     const current = timeframeMarketSnapshot[timeframe];
     const prior = previous?.[timeframe];
     const bullishDelta = prior?.bullishPercent != null && current.bullishPercent != null
@@ -6617,14 +6617,14 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
 </div>
 
-{/* Multi-timeframe market transition view — existing 2H, 4H and 1D signal fields only. */}
+{/* Multi-timeframe market transition view — reuses existing 15M, 2H, 4H and 1D signal fields. */}
 <div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
   <div className="flex items-center justify-between gap-2 mb-2">
     <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
-    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">2H / 4H / 1D</span>
+    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">15M / 2H / 4H / 1D</span>
   </div>
-  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. Breadth is calculated from analyzed coins with a valid timeframe trend.</div>
-  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. 15M is the early-warning layer; 2H tests whether the move is spreading; 4H provides structural context; 1D shows the broader regime. Breadth uses analyzed coins with a valid trend on each timeframe.</div>
+  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
     {timeframeTransitions.map((item) => (
       <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
         <div className="flex justify-between items-center mb-2">
@@ -6642,7 +6642,7 @@ latestRSI,
       </div>
     ))}
   </div>
-  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 2H can shift before 4H; 4H provides a stronger structural warning; 1D indicates broader regime alignment. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner currently uses 1H candles for accumulation only, so 1H is not shown as a full market-trend timeframe.</div>
+  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
 </div>
 
 {/* 🔸 Volume Color Summary */}
