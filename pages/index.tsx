@@ -2176,6 +2176,8 @@ const [lagged8amPhCloseFilter, setLagged8amPhCloseFilter] = useState<'all' | 'ab
 const [ph0745CandlePatternFilter, setPh0745CandlePatternFilter] = useState<'all' | 'DOJI' | 'SPINNING TOP' | 'BULLISH CANDLE' | 'BEARISH CANDLE' | 'NO DATA'>('all');
 const [ema14InsideEMA70EMA200Filter, setEma14InsideEMA70EMA200Filter] = useState<'all' | 'inside' | 'outside' | 'na'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
+const [accumulationFilter, setAccumulationFilter] = useState<'all' | 'confirmed' | 'strong' | 'early-15m' | 'multi-timeframe'>('all');
+const [weakPumpDumpFilter, setWeakPumpDumpFilter] = useState<'all' | 'pump-no-strong' | 'dump-no-strong'>('all');
 const [eupPriceChangeSort, setEupPriceChangeSort] = useState<'none' | 'asc' | 'desc'>('none');
 const [foundationConditionFilter, setFoundationConditionFilter] = useState<'all' | 'bullish' | 'bearish' | 'recovery' | 'pullback' | 'no-breakout'>('all');
 const [possibleReversalTableFilter, setPossibleReversalTableFilter] = useState<'all' | 'buy' | 'sell'>('all');
@@ -2222,6 +2224,21 @@ const [ema70200CrossFilter, setEma70200CrossFilter] = useState<'all' | 'bullish'
 
 const getPumpDump = (s: any) => s?.rsi14 ? getRecentRSIDiff(s.rsi14, 14) : null;
 const getSignalValue = (s: any) => getSignal(s)?.trim() || 'NO DATA';
+
+// The legacy signal label groups weak pump and weak dump into one message.
+// This helper separates them using the same RSI direction and the same
+// getSignal() result, without changing any existing signal thresholds.
+const getWeakPumpDumpCategory = (s: any): 'PUMP - NO STRONG SIGNAL' | 'DUMP - NO STRONG SIGNAL' | null => {
+  if (getSignalValue(s).toUpperCase() !== 'NO STRONG SIGNAL') return null;
+  const pd = getPumpDump(s);
+  if (!pd) return null;
+  if (pd.direction === 'pump') return 'PUMP - NO STRONG SIGNAL';
+  if (pd.direction === 'dump') return 'DUMP - NO STRONG SIGNAL';
+  return null;
+};
+
+const getAccumulationTimeframeCount = (accumulation: any) =>
+  ['15m', '1h', '4h'].filter(tf => accumulation?.timeframes?.[tf]?.isAccum === true).length;
 const formatSignalExtremeTime = (timestamp: number | null | undefined) =>
   Number.isFinite(timestamp)
     ? new Date(timestamp as number).toLocaleString('en-PH', {
@@ -2506,6 +2523,27 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 
   if (signalFilter && getSignalValue(s) !== signalFilter) return false;
 
+  // Weak pump/dump filters distinguish directional RSI movement when the
+  // existing strength classifier returns the shared NO STRONG SIGNAL label.
+  if (weakPumpDumpFilter !== 'all') {
+    const weakCategory = getWeakPumpDumpCategory(s);
+    if (weakPumpDumpFilter === 'pump-no-strong' && weakCategory !== 'PUMP - NO STRONG SIGNAL') return false;
+    if (weakPumpDumpFilter === 'dump-no-strong' && weakCategory !== 'DUMP - NO STRONG SIGNAL') return false;
+  }
+
+  // Accumulation filters reuse each symbol's existing 15m/1h/4h OHLCV analysis.
+  // Missing timeframe data is excluded rather than treated as a negative result.
+  if (accumulationFilter !== 'all') {
+    const acc = s.accumulation;
+    if (acc?.available !== true) return false;
+    const timeframeAccumulationCount = getAccumulationTimeframeCount(acc);
+    if (accumulationFilter === 'confirmed' && acc.isAccum !== true) return false;
+    if (accumulationFilter === 'strong' &&
+        (acc.isAccum !== true || !Number.isFinite(Number(acc.confidence)) || Number(acc.confidence) < 75)) return false;
+    if (accumulationFilter === 'early-15m' && acc.timeframes?.['15m']?.isAccum !== true) return false;
+    if (accumulationFilter === 'multi-timeframe' && timeframeAccumulationCount < 2) return false;
+  }
+
   if (rsi14Filter !== 'all') {
     const rsi = typeof s.latestRSI === 'number' ? s.latestRSI : null;
     if (rsi === null) return false;
@@ -2529,7 +2567,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   signals, searchTerm, favorites, coinListView,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-  trendFilters, signalFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
+  trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
   ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
@@ -2737,7 +2775,7 @@ useEffect(() => {
   setSrRejectionPage(0);
   setZoneTradePage(0);
   setDailyReversalPage(0);
-}, [searchTerm, coinListView, favorites, trendFilters, signalFilter, timeframe,
+}, [searchTerm, coinListView, favorites, trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, timeframe,
     priceChange24hFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter, fundingRateFilter, mtfAlignmentFilter,
     mtfTrendDirectionFilter, previousDivergence15mFilter, previousDivergence2hFilter,
     previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
@@ -3297,10 +3335,27 @@ const signalCounts = useMemo(() => {
     balanceZoneDump: 0,
     lowestZonePump: 0,
     lowestZoneDump: 0,
+    pumpNoStrong: 0,
+    dumpNoStrong: 0,
+    accumulationConfirmed: 0,
+    accumulationStrong: 0,
+    accumulationEarly15m: 0,
+    accumulationMultiTimeframe: 0,
   };
 
   signals.forEach((s: any) => {
     const signal = getSignal(s)?.trim().toUpperCase();
+    const weakPumpDump = getWeakPumpDumpCategory(s);
+    if (weakPumpDump === 'PUMP - NO STRONG SIGNAL') counts.pumpNoStrong++;
+    if (weakPumpDump === 'DUMP - NO STRONG SIGNAL') counts.dumpNoStrong++;
+
+    const acc = s.accumulation;
+    if (acc?.available === true && acc.isAccum === true) {
+      counts.accumulationConfirmed++;
+      if (Number.isFinite(Number(acc.confidence)) && Number(acc.confidence) >= 75) counts.accumulationStrong++;
+    }
+    if (acc?.available === true && acc.timeframes?.['15m']?.isAccum === true) counts.accumulationEarly15m++;
+    if (acc?.available === true && getAccumulationTimeframeCount(acc) >= 2) counts.accumulationMultiTimeframe++;
 
     switch (signal) {
       case 'MAX ZONE PUMP':
@@ -6209,6 +6264,49 @@ latestRSI,
         <button type="button" onClick={() => setTradeSetupFilter(v => v === 'sell' ? 'all' : 'sell')} className={`px-3 py-1.5 rounded border font-semibold ${tradeSetupFilter === 'sell' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-700 hover:bg-gray-700'}`}>POSSIBLE PULLBACK — PRESSURE SELL ({signals.filter(s => s.multiTimeframeAlignment?.['15m']?.bullishBreakout === true && s.multiTimeframeAlignment?.['15m']?.bearishDivergence?.divergence === true).length})</button>
       </div>
       <p className="text-xs text-gray-500 mt-1">Tap the active filter again to show all possible pullbacks.</p>
+    </div>
+
+    {/* Multi-timeframe accumulation filters */}
+    <div className="border border-emerald-800 rounded-lg p-3 bg-gray-900">
+      <p className="text-emerald-300 mb-2 font-semibold">🟢 Accumulation Filters — existing 15m / 1h / 4h analysis</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', `All (${signals.length})`],
+          ['confirmed', `Confirmed accumulation (${signalCounts.accumulationConfirmed})`],
+          ['strong', `Strong accumulation ≥75% (${signalCounts.accumulationStrong})`],
+          ['early-15m', `Early 15M accumulation (${signalCounts.accumulationEarly15m})`],
+          ['multi-timeframe', `2+ timeframe accumulation (${signalCounts.accumulationMultiTimeframe})`],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" onClick={() => setAccumulationFilter(value)}
+            aria-pressed={accumulationFilter === value}
+            className={`px-3 py-1.5 rounded border text-xs font-semibold ${accumulationFilter === value ? 'bg-emerald-500 text-gray-950 border-emerald-300' : 'bg-gray-800 text-emerald-200 border-emerald-800 hover:bg-gray-700'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="text-[10px] text-gray-500 mt-2">Strong = confirmed combined accumulation with at least 75% confidence. Early 15M = the 15M detector is positive, whether or not 1H/4H have confirmed. Multi-timeframe = at least two of 15M, 1H and 4H are positive. Symbols with incomplete accumulation data are excluded when a filter is active.</p>
+    </div>
+
+    {/* Weak pump / dump filters */}
+    <div className="border border-amber-800 rounded-lg p-3 bg-gray-900">
+      <p className="text-amber-300 mb-2 font-semibold">↕️ Weak Pump / Dump Filters</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setWeakPumpDumpFilter(v => v === 'pump-no-strong' ? 'all' : 'pump-no-strong')}
+          aria-pressed={weakPumpDumpFilter === 'pump-no-strong'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpFilter === 'pump-no-strong' ? 'bg-green-600 text-white border-green-400' : 'bg-gray-800 text-green-300 border-green-800 hover:bg-gray-700'}`}>
+          PUMP — NO STRONG SIGNAL ({signalCounts.pumpNoStrong})
+        </button>
+        <button type="button" onClick={() => setWeakPumpDumpFilter(v => v === 'dump-no-strong' ? 'all' : 'dump-no-strong')}
+          aria-pressed={weakPumpDumpFilter === 'dump-no-strong'}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpFilter === 'dump-no-strong' ? 'bg-red-600 text-white border-red-400' : 'bg-gray-800 text-red-300 border-red-800 hover:bg-gray-700'}`}>
+          DUMP — NO STRONG SIGNAL ({signalCounts.dumpNoStrong})
+        </button>
+        <button type="button" onClick={() => setWeakPumpDumpFilter('all')}
+          className={`px-3 py-1.5 rounded border text-xs font-semibold ${weakPumpDumpFilter === 'all' ? 'bg-gray-600 text-white border-gray-400' : 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'}`}>
+          Clear weak pump/dump filter
+        </button>
+      </div>
+      <p className="text-[10px] text-gray-500 mt-2">These filters show coins whose existing RSI lookback direction is pump or dump while the current signal classifier returns NO STRONG SIGNAL. They do not change the existing signal thresholds or create BUY/SELL recommendations.</p>
     </div>
 
     {/* ✅ Signal Filters Section */}
