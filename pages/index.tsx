@@ -5650,20 +5650,42 @@ latestRSI,
 	    
   <div className="min-h-screen bg-gray-950 text-white p-4 overflow-auto scanner-shell">
     <style>{`
-      .scanner-shell { --ui-control-height: 36px; --ui-radius: 9px; --ui-border: #374151; --ui-surface: #111827; --ui-surface-hover: #1f2937; }
-      .scanner-shell button:not(td button) { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; padding: 7px 12px; font-size: 12px; font-weight: 650; line-height: 1.2; letter-spacing: .01em; border-width: 1px; transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease; }
-      .scanner-shell button:not(td button):focus-visible, .scanner-shell select:focus-visible, .scanner-shell input:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
-      .scanner-shell button:not(td button):disabled { cursor: not-allowed; opacity: .42; transform: none; }
-      .scanner-shell select, .scanner-shell input:not([type=checkbox]):not([type=radio]), .scanner-shell textarea { min-height: var(--ui-control-height); border-radius: var(--ui-radius) !important; border: 1px solid var(--ui-border); background-color: var(--ui-surface); color: #f9fafb; padding: 7px 10px; font-size: 12px; line-height: 1.25; }
-      .scanner-shell select:hover, .scanner-shell input:not([type=checkbox]):not([type=radio]):hover, .scanner-shell textarea:hover { border-color: #64748b; }
-      .scanner-shell button:not(td button):hover:not(:disabled) { filter: brightness(1.08); }
-      .scanner-shell button:not(td button):active:not(:disabled) { transform: translateY(1px); }
-      .scanner-shell table { border-collapse: separate; border-spacing: 0; }
-      .scanner-shell th { font-size: 11px; letter-spacing: .035em; text-transform: uppercase; }
-      .scanner-shell td { font-variant-numeric: tabular-nums; }
-      .scanner-shell :is(.rounded-lg, .rounded-xl) { border-radius: 12px; }
-      @media (max-width: 640px) { .scanner-shell { padding: 10px; } .scanner-shell button:not(td button) { min-height: 34px; padding: 6px 9px; font-size: 11px; } }
-      @media (prefers-reduced-motion: reduce) { .scanner-shell *, .scanner-shell *::before, .scanner-shell *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+      .scanner-shell { --ui-control-height: 36px; --ui-radius: 9px; --ui-border: #293548; --ui-surface: #0f172a; --ui-surface-hover: #1e293b; --ui-panel: rgba(15,23,42,.88); --ui-muted: #94a3b8; --ui-accent: #38bdf8; --ui-positive: #34d399; --ui-negative: #fb7185; color:#e2e8f0; background:radial-gradient(ellipse at 50% -15%,rgba(14,116,144,.16),transparent 42%),linear-gradient(180deg,#070d18 0%,#0b1220 48%,#080e19 100%) !important; padding:22px clamp(14px,2vw,30px) 36px !important; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+      .scanner-shell > h2 { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin:0 0 18px !important; padding:18px 22px; border:1px solid #26364a; border-radius:16px; background:linear-gradient(110deg,rgba(15,30,49,.98),rgba(13,24,40,.9)); box-shadow:0 12px 34px rgba(0,0,0,.22); font-size:clamp(20px,2vw,27px) !important; letter-spacing:-.035em; }
+      .scanner-shell > h2::before { content:'MARKET INTELLIGENCE TERMINAL'; display:block; width:100%; margin-bottom:-8px; color:#6f91ad; font-size:9px; font-weight:800; letter-spacing:.19em; }
+      .scanner-shell > h2 span { color:#f8fafc !important; }
+      .scanner-shell .rounded-lg, .scanner-shell .rounded-xl { border-radius:13px !important; }
+      .scanner-shell .border-gray-700, .scanner-shell .border-gray-600 { border-color:#29384b !important; }
+      .scanner-shell .bg-gray-800, .scanner-shell .bg-gray-800\/70, .scanner-shell .bg-gray-800\/80 { background-color:#111d2e !important; }
+      .scanner-shell .bg-gray-900 { background-color:rgba(13,23,38,.92) !important; }
+      .scanner-shell .shadow-sm, .scanner-shell .shadow-md { box-shadow:0 8px 24px rgba(0,0,0,.16) !important; }
+      .scanner-shell .text-gray-400 { color:#9aacc0 !important; }
+      .scanner-shell .text-gray-500 { color:#71849a !important; }
+      .scanner-shell .text-yellow-400, .scanner-shell .text-yellow-300 { color:#fbbf24 !important; }
+      .scanner-shell .rounded-lg.border, .scanner-shell .rounded-xl.border { box-shadow:0 8px 22px rgba(0,0,0,.13); }
+      .scanner-shell button:not(td button) { min-height:34px; border-radius:8px !important; padding:7px 11px; font-size:11px; font-weight:700; line-height:1.2; letter-spacing:.015em; border-width:1px; transition:background-color .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease,transform .15s ease; }
+      .scanner-shell button:not(td button):focus-visible, .scanner-shell select:focus-visible, .scanner-shell input:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
+      .scanner-shell button:not(td button):disabled { cursor:not-allowed; opacity:.42; transform:none; }
+      .scanner-shell select, .scanner-shell input:not([type=checkbox]):not([type=radio]), .scanner-shell textarea { min-height:35px; border-radius:8px !important; border:1px solid #33465d; background:#0b1626; color:#e2e8f0; padding:7px 10px; font-size:12px; line-height:1.25; }
+      .scanner-shell select:hover, .scanner-shell input:not([type=checkbox]):not([type=radio]):hover, .scanner-shell textarea:hover { border-color:#5682a8; }
+      .scanner-shell button:not(td button):hover:not(:disabled) { filter:brightness(1.1); box-shadow:0 4px 14px rgba(0,0,0,.18); }
+      .scanner-shell button:not(td button):active:not(:disabled) { transform:translateY(1px); }
+      .scanner-shell table { border-collapse:separate; border-spacing:0; }
+      .scanner-shell th { font-size:10px; letter-spacing:.075em; text-transform:uppercase; color:#b6c8da; background:#142338; }
+      .scanner-shell td { font-variant-numeric:tabular-nums; border-color:#223248 !important; }
+      .scanner-shell thead th { padding:10px 9px !important; border-color:#2a3c53 !important; }
+      .scanner-shell tbody tr:nth-child(even) { background:rgba(18,31,49,.42); }
+      .scanner-shell tbody tr:hover { background:rgba(30,64,91,.28); }
+      .scanner-shell .overflow-auto.max-h-\[80vh\] { border:1px solid #2b3c52; border-radius:13px; background:#0b1422; box-shadow:0 12px 30px rgba(0,0,0,.2); }
+      .scanner-shell .overflow-auto.max-h-\[80vh\]::-webkit-scrollbar, .scanner-shell .overflow-y-auto::-webkit-scrollbar { width:9px; height:9px; }
+      .scanner-shell .overflow-auto.max-h-\[80vh\]::-webkit-scrollbar-thumb, .scanner-shell .overflow-y-auto::-webkit-scrollbar-thumb { background:#334a63; border-radius:10px; }
+      .scanner-shell .grid { align-items:stretch; }
+      .scanner-shell .text-\[10px\] { line-height:1.45; }
+      .scanner-shell .text-\[11px\] { line-height:1.45; }
+      .scanner-shell .sticky.top-0 { backdrop-filter:blur(12px); }
+      @media (min-width:1280px) { .scanner-shell { padding-left:30px !important; padding-right:30px !important; } .scanner-shell .overflow-auto.max-h-\[80vh\] { max-height:calc(100vh - 290px); } }
+      @media (max-width:640px) { .scanner-shell { padding:10px !important; } .scanner-shell > h2 { padding:14px; font-size:19px !important; } .scanner-shell button:not(td button) { min-height:33px; padding:6px 9px; font-size:10px; } }
+      @media (prefers-reduced-motion:reduce) { .scanner-shell *, .scanner-shell *::before, .scanner-shell *::after { transition-duration:.01ms !important; animation-duration:.01ms !important; } }
     `}</style>
     <h2 className="text-2xl font-bold text-yellow-400 mb-4 tracking-wide">
   ⏱ Current Timeframe: <span className="text-white">{timeframe.toUpperCase()}</span>
