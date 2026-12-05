@@ -2174,6 +2174,7 @@ const openBinanceChart = (symbol: string) => {
 const [rsi14Filter, setRsi14Filter] = useState<'all' | 'above50' | 'below50'>('all');
 const [priceChange24hFilter, setPriceChange24hFilter] = useState<'all' | 'green' | 'red'>('all');
 const [msiFilter, setMsiFilter] = useState<'all' | 'strong-bullish' | 'bullish' | 'neutral' | 'bearish' | 'strong-bearish'>('all');
+const [marketCategoryFilter, setMarketCategoryFilter] = useState<'all' | MarketCategory>('all');
 const [todayPhChangeFilter, setTodayPhChangeFilter] = useState<'all' | 'green' | 'red'>('all');
 const [previous8amPhCloseFilter, setPrevious8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
 const [lagged8amPhCloseFilter, setLagged8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
@@ -2373,6 +2374,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     (coinListView === 'favorites' && isFavorite) ||
     (coinListView === 'not-favorites' && !isFavorite);
   if (!matchesSearch || !matchesFavoriteView) return false;
+  if (marketCategoryFilter !== 'all' && getMarketCategory(s.symbol) !== marketCategoryFilter) return false;
 
   // Multi-timeframe filters use each timeframe's own Main Trend and its own
   // Position Signal alignment. Incomplete data is never counted as aligned.
@@ -2581,7 +2583,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 
   return true;
 }), [
-  signals, searchTerm, favorites, coinListView, coinMsiBySymbol,
+  signals, searchTerm, favorites, coinListView, coinMsiBySymbol, marketCategoryFilter,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
@@ -3095,6 +3097,100 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
 }
 
 
+type MarketCategory =
+  | 'Bitcoin' | 'DeFi' | 'Meme' | 'Layer 1' | 'Layer 2'
+  | 'AI' | 'Gaming / Metaverse' | 'RWA' | 'Infrastructure / Oracle'
+  | 'Exchange / Launchpad' | 'Other / Unclassified';
+
+const MARKET_CATEGORY_OPTIONS: MarketCategory[] = [
+  'Bitcoin', 'DeFi', 'Meme', 'Layer 1', 'Layer 2', 'AI',
+  'Gaming / Metaverse', 'RWA', 'Infrastructure / Oracle',
+  'Exchange / Launchpad', 'Other / Unclassified'
+];
+
+// Explicit primary-category mapping: unknown symbols stay unclassified.
+// This mapping is intentionally local and requires maintenance as listings change.
+const MARKET_CATEGORY_BY_BASE: Record<string, MarketCategory> = {};
+const assignMarketCategory = (category: MarketCategory, bases: string[]) => {
+  for (const base of bases) MARKET_CATEGORY_BY_BASE[base] = category;
+};
+assignMarketCategory('Bitcoin', ['BTC']);
+assignMarketCategory('DeFi', ['AAVE','UNI','LINK','MKR','SKY','COMP','CRV','SNX','SUSHI','1INCH','LDO','PENDLE','RUNE','DYDX','GMX','CAKE','JUP','RAY','ENA','EIGEN','JTO','ETHFI','LQTY','AERO','CVX','BAL','YFI','SFP','PERP','DODO','KNC','FXS','SPELL','LRC']);
+assignMarketCategory('Meme', ['DOGE','SHIB','PEPE','FLOKI','BONK','WIF','BOME','1000SATS','ORDI','MEME','NEIRO','TURBO','POPCAT','PONKE','BRETT','MEW','GOAT','PNUT','ACT','1000CHEEMS','1000BONK','1000PEPE','MOG','WHY','MYRO','CATI','TOSHI']);
+assignMarketCategory('Layer 1', ['ETH','SOL','BNB','ADA','AVAX','DOT','ATOM','NEAR','APT','SUI','SEI','TON','TRX','XRP','LTC','BCH','ETC','FIL','ICP','KAS','ALGO','VET','FTM','S','INJ','TIA','EGLD','XLM','HBAR','XTZ','EOS','NEO','IOTA','ZIL','FLOW','MINA','ROSE','CFX','KAVA','CORE','ZEC','DASH']);
+assignMarketCategory('Layer 2', ['ARB','OP','MATIC','POL','STRK','METIS','MANTA','IMX','ZK','ZKSYNC','BLAST','MNT','SKL','CELR','BOBA','LPT']);
+assignMarketCategory('AI', ['FET','AGIX','OCEAN','TAO','RENDER','RNDR','WLD','ARKM','AI','PHB','NMR','GRT','IO','ATH','AIXBT','VIRTUAL']);
+assignMarketCategory('Gaming / Metaverse', ['AXS','SAND','MANA','GALA','ENJ','ILV','MAGIC','YGG','RONIN','PIXEL','PORTAL','SUPER','ALICE','APE','GMT','BEAMX','BIGTIME','NOT']);
+assignMarketCategory('RWA', ['ONDO','OM','POLYX','CFG','TRU','CHEX','GFI','CPOOL','MPL','RSR','XAUT','PAXG']);
+assignMarketCategory('Infrastructure / Oracle', ['API3','BAND','TRB','W','WORMHOLE','AR','STORJ','ANKR','ENS','POKT']);
+assignMarketCategory('Exchange / Launchpad', ['OKB','LEO','KCS','GT','BGB','MX','HOOK','ID','LAUNCHCOIN','TST']);
+const getMarketCategory = (symbol: string): MarketCategory => {
+  const normalized = String(symbol ?? '').toUpperCase();
+  const base = normalized.endsWith('USDT') ? normalized.slice(0, -4) : normalized;
+  return MARKET_CATEGORY_BY_BASE[base] ?? 'Other / Unclassified';
+};
+
+type MarketCategoryStrength = {
+  category: MarketCategory;
+  weightedChange24h: number | null;
+  constituents: number;
+  expected: number;
+  coveragePercent: number | null;
+  reliable: boolean;
+};
+
+function calculateMarketCategoryStrength(
+  tickerSnapshot: any[],
+  activeSymbols: string[]
+): MarketCategoryStrength[] {
+  const tickers = new Map<string, any>();
+  for (const ticker of tickerSnapshot) {
+    const symbol = String(ticker?.symbol ?? '').toUpperCase();
+    if (symbol) tickers.set(symbol, ticker);
+  }
+
+  const accumulators = new Map<MarketCategory, {
+    expected: number; constituents: number; weightedReturn: number; totalWeight: number;
+  }>();
+  for (const category of MARKET_CATEGORY_OPTIONS) {
+    accumulators.set(category, { expected: 0, constituents: 0, weightedReturn: 0, totalWeight: 0 });
+  }
+
+  // One pass over the active universe: O(symbols + ticker rows), not one pass per category.
+  for (const rawSymbol of activeSymbols) {
+    const symbol = String(rawSymbol ?? '').toUpperCase();
+    const category = getMarketCategory(symbol);
+    const bucket = accumulators.get(category)!;
+    bucket.expected++;
+    const ticker = tickers.get(symbol);
+    const change = Number(ticker?.priceChangePercent);
+    const quoteVolume = Number(ticker?.quoteVolume);
+    if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
+    const weight = Math.sqrt(quoteVolume);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    bucket.weightedReturn += change * weight;
+    bucket.totalWeight += weight;
+    bucket.constituents++;
+  }
+
+  return MARKET_CATEGORY_OPTIONS.map((category) => {
+    const bucket = accumulators.get(category)!;
+    const { expected, constituents, weightedReturn, totalWeight } = bucket;
+    const coveragePercent = expected > 0 ? constituents / expected * 100 : null;
+    const minimumConstituents = category === 'Bitcoin' ? 1 : 2;
+    const reliable = expected >= minimumConstituents && constituents >= minimumConstituents &&
+      coveragePercent !== null && coveragePercent >= 80;
+    return {
+      category,
+      weightedChange24h: reliable && totalWeight > 0 ? weightedReturn / totalWeight : null,
+      constituents,
+      expected,
+      coveragePercent,
+      reliable
+    };
+  });
+}
+
 type CryptoIndexMetric = {
   score: number | null;
   weightedChange24h: number | null;
@@ -3255,6 +3351,28 @@ const cryptoMarketIndex = useMemo(
   ),
   [marketBreadthTickerSnapshot, activeFuturesSymbols, marketBreadthSnapshotUpdatedAt]
 );
+
+// Sector strength uses the same shared ticker snapshot; no extra API calls.
+const marketCategoryStrength = useMemo(
+  () => calculateMarketCategoryStrength(marketBreadthTickerSnapshot, activeFuturesSymbols)
+    .sort((a, b) => {
+      if (a.weightedChange24h === null && b.weightedChange24h === null) return a.category.localeCompare(b.category);
+      if (a.weightedChange24h === null) return 1;
+      if (b.weightedChange24h === null) return -1;
+      return b.weightedChange24h - a.weightedChange24h;
+    }),
+  [marketBreadthTickerSnapshot, activeFuturesSymbols]
+);
+
+const marketCategoryCounts = useMemo(() => {
+  const counts = new Map<MarketCategory, number>();
+  for (const category of MARKET_CATEGORY_OPTIONS) counts.set(category, 0);
+  for (const signal of signals) {
+    const category = getMarketCategory(signal.symbol);
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return counts;
+}, [signals]);
 
 type MarketBreadthDynamics = {
   bullishDelta: number | null;
@@ -7012,6 +7130,32 @@ latestRSI,
       </div>
     </div>
 
+    {/* Market category filter: local symbol mapping, no network requests. */}
+    <div className="border border-violet-800 rounded-lg p-3 bg-gray-900">
+      <label htmlFor="market-category-filter" className="block text-violet-300 mb-2 font-semibold">
+        🧭 Market Category
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          id="market-category-filter"
+          value={marketCategoryFilter}
+          onChange={(event) => { setMarketCategoryFilter(event.target.value as 'all' | MarketCategory); setTablePage(0); }}
+          className="max-w-full rounded border border-violet-700 bg-gray-800 px-3 py-2 text-sm text-white"
+        >
+          <option value="all">All Categories</option>
+          {MARKET_CATEGORY_OPTIONS.map((category) => (
+            <option key={category} value={category}>{category}</option>
+          ))}
+        </select>
+        <span className="text-xs text-gray-400">
+          {marketCategoryFilter === 'all' ? 'Showing every category' : `Filtering: ${marketCategoryFilter}`}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-gray-500">
+        Primary category is assigned by an explicit local symbol map. Unmapped contracts remain Other / Unclassified; no extra API requests are used.
+      </p>
+    </div>
+
     {/* 🔴 Clear Button */}
     <div>
       <button
@@ -7023,6 +7167,7 @@ latestRSI,
           setRsi14Filter('all');
           setPriceChange24hFilter('all');
           setMsiFilter('all');
+          setMarketCategoryFilter('all');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
@@ -7101,6 +7246,36 @@ latestRSI,
     </div>
 </div>
 		
+    {/* Category distribution is calculated from the unfiltered analyzed universe. */}
+    <div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-violet-300 text-sm font-semibold mb-2">🧩 Market Category Distribution</div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+        {MARKET_CATEGORY_OPTIONS.map((category) => {
+          const count = marketCategoryCounts.get(category) ?? 0;
+          const strength = marketCategoryStrength.find((item) => item.category === category);
+          return (
+            <button
+              key={category}
+              type="button"
+              onClick={() => { setMarketCategoryFilter(category); setTablePage(0); }}
+              className={`rounded p-2 text-left border ${marketCategoryFilter === category ? 'border-violet-400 bg-violet-900/50' : 'border-gray-700 bg-gray-800 hover:bg-gray-700'}`}
+              aria-pressed={marketCategoryFilter === category}
+              title={`Filter scanner to ${category}`}
+            >
+              <div className="text-[10px] text-gray-400 leading-tight">{category}</div>
+              <div className="text-lg font-bold text-white tabular-nums">{count}</div>
+              <div className={`text-[10px] font-semibold tabular-nums ${strength?.weightedChange24h === null || strength?.weightedChange24h === undefined ? 'text-gray-500' : strength.weightedChange24h >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {strength?.weightedChange24h === null || strength?.weightedChange24h === undefined
+                  ? 'Strength: —'
+                  : `${strength.weightedChange24h > 0 ? '+' : ''}${strength.weightedChange24h.toFixed(2)}%`}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="text-[10px] text-gray-500 mt-2">Counts use all analyzed symbols, not the currently filtered table. Strength is square-root quote-volume-weighted 24H return from the shared ticker snapshot and is shown only with at least 80% coverage and two constituents. Primary categories are mutually exclusive; mapping is curated and may need updates for new listings.</div>
+    </div>
+
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -7457,6 +7632,7 @@ latestRSI,
     <thead className="bg-gray-800 text-yellow-300 sticky top-0 z-20">
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Market Category</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">MSI</th>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
@@ -7677,6 +7853,15 @@ latestRSI,
                   {favorites.has(s.symbol) ? '★' : '☆'}
                 </button>
               </div>
+            </td>
+            <td className="px-3 py-2 text-center align-middle whitespace-nowrap">
+              <span className={`inline-block rounded px-2 py-1 text-[10px] ${
+                getMarketCategory(s.symbol) === 'Other / Unclassified' ? 'bg-gray-800 text-gray-400'
+                : getMarketCategory(s.symbol) === 'Bitcoin' ? 'bg-amber-900/50 text-amber-300'
+                : getMarketCategory(s.symbol) === 'Meme' ? 'bg-pink-900/50 text-pink-300'
+                : getMarketCategory(s.symbol) === 'DeFi' ? 'bg-cyan-900/50 text-cyan-300'
+                : 'bg-violet-900/50 text-violet-300'
+              }`}>{getMarketCategory(s.symbol)}</span>
             </td>
             <td className="px-3 py-2 text-center align-middle">
               {(() => {
