@@ -2350,6 +2350,16 @@ const trendFilterMatches = (s: any, key: string, selectedTimeframe: string): boo
   return value === true || value?.signal === true;
 };
 
+// Calculate each coin's MSI once per signal/funding snapshot. The filter and
+// market-wide aggregate share this map to avoid duplicate indicator work.
+const coinMsiBySymbol: Map<string, MSIResult> = useMemo(() => {
+  const bySymbol = new Map<string, MSIResult>();
+  for (const signal of signals) {
+    bySymbol.set(signal.symbol, calculateCoinMSI(signal, fundingRates[signal.symbol]));
+  }
+  return bySymbol;
+}, [signals, fundingRates]);
+
 const filteredSignals = useMemo(() => signals.filter((s) => {
   const symbol = s.symbol?.toLowerCase() || '';
   const matchesSearch = !searchTerm || symbol.includes(searchTerm);
@@ -2436,7 +2446,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 
   // MSI filter uses the scanner's expanded existing-data Market Sentiment Index.
   if (msiFilter !== 'all') {
-    const classification = calculateCoinMSI(s).classification;
+    const classification = coinMsiBySymbol.get(s.symbol)?.classification ?? 'INSUFFICIENT DATA';
     const expected = ({
       'strong-bullish': 'STRONG BULLISH', bullish: 'BULLISH', neutral: 'NEUTRAL',
       bearish: 'BEARISH', 'strong-bearish': 'STRONG BEARISH'
@@ -2451,8 +2461,9 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     const previousCloseStatus = String(s.phPreviousCloseLiveStatus ?? '').toUpperCase();
     if (previous8amPhCloseFilter === 'na') {
       if (previousCloseStatus !== 'REFERENCE UNAVAILABLE') return false;
-    } else if (previousCloseStatus !== previous8amPhCloseFilter.toUpperCase()) {
-      return false;
+    } else {
+      const expectedStatus = previous8amPhCloseFilter === 'equal' ? 'AT REFERENCE' : previous8amPhCloseFilter.toUpperCase();
+      if (previousCloseStatus !== expectedStatus) return false;
     }
   }
 
@@ -2541,7 +2552,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     const timeframeAccumulationCount = getAccumulationTimeframeCount(acc);
     if (accumulationFilter === 'confirmed' && acc.isAccum !== true) return false;
     if (accumulationFilter === 'strong' &&
-        (acc.isAccum !== true || !Number.isFinite(Number(acc.confidence)) || Number(acc.confidence) < 75)) return false;
+        (acc.isAccum !== true || acc.confidence == null || acc.confidence === '' || !Number.isFinite(Number(acc.confidence)) || Number(acc.confidence) < 75)) return false;
     if (accumulationFilter === 'early-15m' && acc.timeframes?.['15m']?.isAccum !== true) return false;
     if (accumulationFilter === 'multi-timeframe' && timeframeAccumulationCount < 2) return false;
   }
@@ -2550,7 +2561,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     const rsi = typeof s.latestRSI === 'number' ? s.latestRSI : null;
     if (rsi === null) return false;
     if (rsi14Filter === 'above50' && rsi <= 50) return false;
-    if (rsi14Filter === 'below50' && rsi > 50) return false;
+    if (rsi14Filter === 'below50' && rsi >= 50) return false;
   }
 
   if (touchedEMA200Filter !== 'all' && (s.touchedEMA200Today ? 'yes' : 'no') !== touchedEMA200Filter) return false;
@@ -2566,9 +2577,11 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 
   return true;
 }), [
-  signals, searchTerm, favorites, coinListView,
+  signals, searchTerm, favorites, coinListView, coinMsiBySymbol,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+  rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
+  previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
   ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
@@ -2591,7 +2604,7 @@ const filteredAndSortedSignals = useMemo(() => {
     signal,
     value: specializedSort
       ? (specializedSort.key === 'accumulation'
-          ? (Number.isFinite(Number(signal?.accumulation?.confidence)) ? Number(signal.accumulation.confidence) : null)
+          ? (signal?.accumulation?.confidence != null && signal.accumulation.confidence !== '' && Number.isFinite(Number(signal.accumulation.confidence)) ? Number(signal.accumulation.confidence) : null)
           : getPumpDumpStrength(signal))
       : getSortValue(signal, sortField),
     index,
@@ -2789,12 +2802,13 @@ useEffect(() => {
   setZoneTradePage(0);
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, timeframe,
-    priceChange24hFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter, fundingRateFilter, mtfAlignmentFilter,
-    mtfTrendDirectionFilter, previousDivergence15mFilter, previousDivergence2hFilter,
-    previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-    rsi14Filter, touchedEMA200Filter,
-    touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
-    ema70200CrossFilter, sortField, sortOrder]);
+    priceChange24hFilter, msiFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter,
+    ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
+    fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter,
+    previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+    rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
+    rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
+    ema70200CrossFilter, accumulationSortOrder, weakPumpDumpSortOrder, sortField, sortOrder]);
 
 // Keep each table on its first page when its own local filter changes.
 useEffect(() => { setPossibleReversalPage(0); }, [possibleReversalTableFilter]);
@@ -3001,12 +3015,14 @@ type MarketBreadth = {
   bearishPercent: number | null;
   participationPercent: number | null;
   imbalance: number | null;
+  coveragePercent: number | null;
+  isReliable: boolean;
   classification: string;
 };
 
 // Reuses the scanner's already-loaded Binance 24H ticker field. Invalid or
 // missing values are excluded; no extra API request or candle download occurs.
-function calculateMarketBreadth(items: any[]): MarketBreadth {
+function calculateMarketBreadth(items: any[], expectedUniverseSize = 0): MarketBreadth {
   let winners = 0;
   let stable = 0;
   let losers = 0;
@@ -3025,23 +3041,32 @@ function calculateMarketBreadth(items: any[]): MarketBreadth {
   const bearishPercent = valid ? losers / valid * 100 : null;
   const participationPercent = valid ? (winners + losers) / valid * 100 : null;
   const imbalance = valid ? (winners - losers) / valid * 100 : null;
+  const coveragePercent = expectedUniverseSize > 0
+    ? Math.min(100, valid / expectedUniverseSize * 100)
+    : null;
+  // A breadth sample is not used as a market-wide vote until at least 80%
+  // of the active USDT perpetual universe has valid 24H ticker data.
+  const isReliable = coveragePercent !== null && coveragePercent >= 80;
 
   let classification = 'INSUFFICIENT DATA';
-  if (valid > 0) {
+  if (valid > 0 && !isReliable) classification = 'PARTIAL SAMPLE';
+  else if (valid > 0) {
     if ((participationPercent ?? 0) < 20) classification = 'LOW DIRECTIONAL PARTICIPATION';
+    else if ((imbalance ?? 0) >= 20 && (participationPercent ?? 0) >= 35) classification = 'STRONG BULLISH BREADTH';
     else if ((imbalance ?? 0) >= 10) classification = 'BULLISH BREADTH';
+    else if ((imbalance ?? 0) <= -20 && (participationPercent ?? 0) >= 35) classification = 'STRONG BEARISH BREADTH';
     else if ((imbalance ?? 0) <= -10) classification = 'BEARISH BREADTH';
     else classification = 'MIXED MARKET';
   }
 
-  return { winners, stable, losers, valid, bullishPercent, bearishPercent, participationPercent, imbalance, classification };
+  return { winners, stable, losers, valid, bullishPercent, bearishPercent, participationPercent, imbalance, coveragePercent, isReliable, classification };
 }
 
 // Breadth is a distinct market-wide component. It receives 20% of the
 // directional percentage blend; the existing coin-level MSI retains 80%.
 // The 24H change category was removed from coin MSI above to prevent duplication.
 function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIResult {
-  if (breadth.valid === 0 || msi.bullishPercent === null || msi.bearishPercent === null) return msi;
+  if (breadth.valid === 0 || !breadth.isReliable || msi.bullishPercent === null || msi.bearishPercent === null) return msi;
 
   const BREADTH_WEIGHT = 0.20;
   const COIN_MSI_WEIGHT = 1 - BREADTH_WEIGHT;
@@ -3065,20 +3090,103 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
   return { ...msi, bullishPercent, bearishPercent, directionalAgreement, score: bullishPercent, classification };
 }
 
-const marketBreadth = useMemo(() => calculateMarketBreadth(signals), [signals]);
+const marketBreadth = useMemo(() => calculateMarketBreadth(signals, activeFuturesSymbols.length), [signals, activeFuturesSymbols.length]);
+
+type MarketBreadthDynamics = {
+  bullishDelta: number | null;
+  bearishDelta: number | null;
+  momentum: string;
+  btcChange: number | null;
+  altImbalance: number | null;
+  divergence: string;
+  completedCycles: number;
+};
+const [marketBreadthCycle, setMarketBreadthCycle] = useState(0);
+const [marketBreadthDynamics, setMarketBreadthDynamics] = useState<MarketBreadthDynamics>({
+  bullishDelta: null,
+  bearishDelta: null,
+  momentum: 'WAITING FOR FULL MARKET SCAN',
+  btcChange: null,
+  altImbalance: null,
+  divergence: 'WAITING FOR DATA',
+  completedCycles: 0
+});
+const previousCompletedBreadthRef = useRef<MarketBreadth | null>(null);
+const lastProcessedBreadthCycleRef = useRef(0);
+
+// Momentum is compared only after a complete pass through the active symbol
+// universe, not after each 30-symbol partial batch.
+useEffect(() => {
+  if (marketBreadthCycle <= lastProcessedBreadthCycleRef.current) return;
+  lastProcessedBreadthCycleRef.current = marketBreadthCycle;
+
+  if (!marketBreadth.isReliable || marketBreadth.bullishPercent === null || marketBreadth.bearishPercent === null) {
+    setMarketBreadthDynamics({
+      bullishDelta: null,
+      bearishDelta: null,
+      momentum: 'INSUFFICIENT FULL-CYCLE COVERAGE',
+      btcChange: null,
+      altImbalance: null,
+      divergence: 'INSUFFICIENT DATA',
+      completedCycles: marketBreadthCycle
+    });
+    return;
+  }
+
+  const previous = previousCompletedBreadthRef.current;
+  const bullishDelta = previous?.bullishPercent == null ? null : marketBreadth.bullishPercent - previous.bullishPercent;
+  const bearishDelta = previous?.bearishPercent == null ? null : marketBreadth.bearishPercent - previous.bearishPercent;
+  const imbalanceDelta = previous?.imbalance == null || marketBreadth.imbalance == null
+    ? null
+    : marketBreadth.imbalance - previous.imbalance;
+
+  let momentum = 'BASELINE — WAITING FOR NEXT FULL SCAN';
+  if (imbalanceDelta !== null) {
+    if (imbalanceDelta >= 2) momentum = 'BULLISH BREADTH IMPROVING';
+    else if (imbalanceDelta <= -2) momentum = 'BEARISH BREADTH IMPROVING';
+    else momentum = 'BREADTH MOMENTUM STABLE';
+  }
+
+  const btc = signals.find((item: any) => String(item?.symbol ?? '').toUpperCase() === 'BTCUSDT');
+  const btcRaw = btc?.priceChangePercent;
+  const btcChange = btcRaw == null || btcRaw === '' ? null : Number(btcRaw);
+  const validBtcChange = btcChange !== null && Number.isFinite(btcChange) ? btcChange : null;
+  const altItems = signals.filter((item: any) => String(item?.symbol ?? '').toUpperCase() !== 'BTCUSDT');
+  const altExpected = Math.max(0, activeFuturesSymbols.length - (activeFuturesSymbols.includes('BTCUSDT') ? 1 : 0));
+  const altBreadth = calculateMarketBreadth(altItems, altExpected);
+  const altImbalance = altBreadth.isReliable ? altBreadth.imbalance : null;
+
+  let divergence = 'NO CLEAR BTC / ALT DIVERGENCE';
+  if (validBtcChange !== null && altImbalance !== null) {
+    if (validBtcChange >= 1 && altImbalance <= -10) divergence = 'BTC UP, ALTCOIN BREADTH WEAK';
+    else if (validBtcChange <= -1 && altImbalance >= 10) divergence = 'BTC DOWN, ALTCOIN BREADTH STRONG';
+    else if (validBtcChange >= 1 && altImbalance >= 10) divergence = 'BTC AND ALTCOINS CONFIRMING UP';
+    else if (validBtcChange <= -1 && altImbalance <= -10) divergence = 'BTC AND ALTCOINS CONFIRMING DOWN';
+  } else {
+    divergence = 'INSUFFICIENT BTC / ALT COVERAGE';
+  }
+
+  setMarketBreadthDynamics({
+    bullishDelta,
+    bearishDelta,
+    momentum,
+    btcChange: validBtcChange,
+    altImbalance,
+    divergence,
+    completedCycles: marketBreadthCycle
+  });
+  previousCompletedBreadthRef.current = marketBreadth;
+}, [marketBreadthCycle, marketBreadth, signals, activeFuturesSymbols]);
 
 // Compute MSI exactly once per analyzed coin per signal snapshot. Both the
 // market aggregate and row cells reuse this same result map.
 const msiSnapshot = useMemo(() => {
-  const bySymbol = new Map<string, MSIResult>();
-  const results: MSIResult[] = [];
-  for (const signal of signals) {
-    const result = calculateCoinMSI(signal, fundingRates[signal.symbol]);
-    bySymbol.set(signal.symbol, result);
-    results.push(result);
-  }
-  return { bySymbol, overall: incorporateMarketBreadth(aggregateMSIResults(results), marketBreadth) };
-}, [signals, fundingRates, marketBreadth]);
+  const results = Array.from(coinMsiBySymbol.values());
+  return {
+    bySymbol: coinMsiBySymbol,
+    overall: incorporateMarketBreadth(aggregateMSIResults(results), marketBreadth)
+  };
+}, [coinMsiBySymbol, marketBreadth]);
 const overallMarketMSI = msiSnapshot.overall;
 
 // Market-bias transition monitor. It observes already-computed MSI snapshots;
@@ -5696,6 +5804,7 @@ latestRSI,
   }
 
   const batch = symbols.slice(currentIndex, currentIndex + BATCH_SIZE);
+  const isFinalBatchOfFullCycle = batch.length > 0 && currentIndex + batch.length >= symbols.length;
   currentIndex += batch.length;
   if (currentIndex >= symbols.length) currentIndex = 0;
 
@@ -5747,6 +5856,9 @@ latestRSI,
       for (const result of results) bySymbol.set(result.symbol, result);
       return Array.from(bySymbol.values());
     });
+    if (isFinalBatchOfFullCycle) {
+      setMarketBreadthCycle(prev => prev + 1);
+    }
   }
 };
 
@@ -6161,7 +6273,7 @@ latestRSI,
             : signals.filter((item) => {
                 const status = String(item.phPreviousCloseLiveStatus ?? '').toUpperCase();
                 if (value === 'na') return status === 'REFERENCE UNAVAILABLE';
-                return status === value.toUpperCase();
+                return status === (value === 'equal' ? 'AT REFERENCE' : value.toUpperCase());
               }).length;
           const active = previous8amPhCloseFilter === value;
           const activeClass = value === 'above' ? 'bg-green-600 text-white border-green-400'
@@ -6720,8 +6832,16 @@ latestRSI,
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Market participation</div><div className="font-bold text-white">{marketBreadth.participationPercent === null ? '—' : `${marketBreadth.participationPercent.toFixed(2)}%`}</div></div>
   </div>
   <div className={`text-sm font-bold mt-3 ${marketBreadth.classification.includes('BULLISH') ? 'text-green-400' : marketBreadth.classification.includes('BEARISH') ? 'text-red-400' : 'text-yellow-300'}`}>{marketBreadth.classification}</div>
-  <div className="text-[10px] text-gray-500 mt-1">Valid 24H changes: {marketBreadth.valid.toLocaleString()}. Strong movement is defined as ≥ +5% or ≤ −5%; the middle band is stable. Breadth imbalance = winners minus losers as a percentage of valid observations. A 10 percentage-point imbalance defines directional dominance; participation below 20% is low.</div>
-  <div className="text-[10px] text-gray-500 mt-1">Overall MSI weighting: 80% existing coin-level MSI + 20% market breadth. Extreme funding-rate positioning remains a separate existing MSI input and is not counted again here.</div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Universe coverage</div><div className={`font-bold ${marketBreadth.isReliable ? 'text-green-400' : 'text-amber-300'}`}>{marketBreadth.coveragePercent === null ? '—' : `${marketBreadth.coveragePercent.toFixed(1)}%`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Breadth momentum</div><div className="font-bold text-cyan-300">{marketBreadthDynamics.momentum}</div><div className="text-[10px] text-gray-500 mt-1">{marketBreadthDynamics.bullishDelta === null ? 'Bullish —' : `Bullish ${marketBreadthDynamics.bullishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bullishDelta.toFixed(2)} pp`} · {marketBreadthDynamics.bearishDelta === null ? 'Bearish —' : `Bearish ${marketBreadthDynamics.bearishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bearishDelta.toFixed(2)} pp`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">BTC 24H change</div><div className={`font-bold ${(marketBreadthDynamics.btcChange ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.btcChange ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.btcChange === null ? '—' : `${marketBreadthDynamics.btcChange > 0 ? '+' : ''}${marketBreadthDynamics.btcChange.toFixed(2)}%`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Altcoin breadth imbalance</div><div className={`font-bold ${(marketBreadthDynamics.altImbalance ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.altImbalance ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.altImbalance === null ? '—' : `${marketBreadthDynamics.altImbalance > 0 ? '+' : ''}${marketBreadthDynamics.altImbalance.toFixed(2)} pp`}</div></div>
+  </div>
+  <div className="mt-2 text-xs text-cyan-300 font-semibold">BTC / Altcoin divergence: {marketBreadthDynamics.divergence}</div>
+  <div className="text-[10px] text-gray-500 mt-1">Momentum compares completed full-universe scan cycles, not individual 30-symbol batches. BTC/alt divergence requires reliable altcoin sample coverage.</div>
+  <div className="text-[10px] text-gray-500 mt-1">Valid 24H changes: {marketBreadth.valid.toLocaleString()} of {activeFuturesSymbols.length.toLocaleString()} active USDT perpetuals. Strong movement is defined as ≥ +5% or ≤ −5%; the middle band is stable. Breadth imbalance = winners minus losers as a percentage of valid observations.</div>
+  <div className="text-[10px] text-gray-500 mt-1">{marketBreadth.isReliable ? 'Reliable breadth sample: eligible for the 20% MSI blend.' : 'Partial sample: breadth is displayed provisionally but excluded from the MSI blend until at least 80% universe coverage is reached.'} Overall MSI uses 80% coin-level MSI + 20% reliable market breadth. Extreme funding-rate positioning remains a separate input.</div>
 </div>
 
 {/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
