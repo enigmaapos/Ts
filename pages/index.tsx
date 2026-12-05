@@ -6900,10 +6900,41 @@ latestRSI,
   <div className={`text-sm font-bold mt-3 ${marketBreadth.classification.includes('BULLISH') ? 'text-green-400' : marketBreadth.classification.includes('BEARISH') ? 'text-red-400' : 'text-yellow-300'}`}>{marketBreadth.classification}</div>
   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Universe coverage</div><div className={`font-bold ${marketBreadth.isReliable ? 'text-green-400' : 'text-amber-300'}`}>{marketBreadth.coveragePercent === null ? '—' : `${marketBreadth.coveragePercent.toFixed(1)}%`}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Breadth momentum</div><div className="font-bold text-cyan-300">{marketBreadthDynamics.momentum}</div><div className="text-[10px] text-gray-500 mt-1">{marketBreadthDynamics.bullishDelta === null ? 'Bullish —' : `Bullish ${marketBreadthDynamics.bullishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bullishDelta.toFixed(2)} pp`} · {marketBreadthDynamics.bearishDelta === null ? 'Bearish —' : `Bearish ${marketBreadthDynamics.bearishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bearishDelta.toFixed(2)} pp`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Relative breadth momentum</div><div className="font-bold text-cyan-300">{marketBreadthDynamics.momentum}</div><div className="text-[10px] text-gray-500 mt-1">Winner Δ: {marketBreadthDynamics.bullishDelta === null ? '—' : `${marketBreadthDynamics.bullishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bullishDelta.toFixed(2)} pp`} · Loser Δ: {marketBreadthDynamics.bearishDelta === null ? '—' : `${marketBreadthDynamics.bearishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bearishDelta.toFixed(2)} pp`}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">BTC 24H change</div><div className={`font-bold ${(marketBreadthDynamics.btcChange ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.btcChange ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.btcChange === null ? '—' : `${marketBreadthDynamics.btcChange > 0 ? '+' : ''}${marketBreadthDynamics.btcChange.toFixed(2)}%`}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Altcoin breadth imbalance</div><div className={`font-bold ${(marketBreadthDynamics.altImbalance ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.altImbalance ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.altImbalance === null ? '—' : `${marketBreadthDynamics.altImbalance > 0 ? '+' : ''}${marketBreadthDynamics.altImbalance.toFixed(2)} pp`}</div></div>
   </div>
+  <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">Winner pressure</div>
+      <div className={`font-bold ${marketBreadthDynamics.bullishDelta === null ? 'text-gray-400' : marketBreadthDynamics.bullishDelta >= 2 ? 'text-green-400' : marketBreadthDynamics.bullishDelta <= -2 ? 'text-red-300' : 'text-gray-200'}`}>
+        {marketBreadthDynamics.bullishDelta === null ? 'WAITING FOR BASELINE' : marketBreadthDynamics.bullishDelta >= 2 ? 'BULLISH PRESSURE RISING' : marketBreadthDynamics.bullishDelta <= -2 ? 'BULLISH PRESSURE FALLING' : 'WINNER PRESSURE STABLE'}
+      </div>
+    </div>
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">Loser pressure</div>
+      <div className={`font-bold ${marketBreadthDynamics.bearishDelta === null ? 'text-gray-400' : marketBreadthDynamics.bearishDelta >= 2 ? 'text-red-400' : marketBreadthDynamics.bearishDelta <= -2 ? 'text-green-300' : 'text-gray-200'}`}>
+        {marketBreadthDynamics.bearishDelta === null ? 'WAITING FOR BASELINE' : marketBreadthDynamics.bearishDelta >= 2 ? 'BEARISH PRESSURE RISING' : marketBreadthDynamics.bearishDelta <= -2 ? 'BEARISH PRESSURE FALLING' : 'LOSER PRESSURE STABLE'}
+      </div>
+    </div>
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">Combined pressure state</div>
+      <div className="font-bold text-amber-300">
+        {marketBreadthDynamics.bullishDelta === null || marketBreadthDynamics.bearishDelta === null
+          ? 'WAITING FOR BASELINE'
+          : marketBreadthDynamics.bullishDelta >= 2 && marketBreadthDynamics.bearishDelta >= 2
+            ? 'BOTH SIDES EXPANDING'
+            : marketBreadthDynamics.bearishDelta >= 2
+              ? 'BEARISH PRESSURE RISING'
+              : marketBreadthDynamics.bullishDelta >= 2
+                ? 'BULLISH PRESSURE RISING'
+                : marketBreadthDynamics.bullishDelta <= -2 && marketBreadthDynamics.bearishDelta <= -2
+                  ? 'BOTH SIDES CONTRACTING'
+                  : 'NO STRONG PRESSURE CHANGE'}
+      </div>
+    </div>
+  </div>
+  <div className="mt-1 text-[10px] text-gray-500">Winner/loser pressure compares each group's percentage of valid symbols against the previous completed full-universe scan. A rising loser percentage can coexist with stable relative breadth momentum when winners rise similarly.</div>
   <div className="mt-3 border border-violet-800 rounded-lg bg-gray-950 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
       <div className="text-sm font-semibold text-violet-300">〰️ Market Neutralization Monitor</div>
