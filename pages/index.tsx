@@ -3094,11 +3094,166 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
   return { ...msi, bullishPercent, bearishPercent, directionalAgreement, score: bullishPercent, classification };
 }
 
+
+type CryptoIndexMetric = {
+  score: number | null;
+  weightedChange24h: number | null;
+  constituents: number;
+  expected: number;
+  coveragePercent: number | null;
+  reliable: boolean;
+  classification: string;
+};
+
+type CryptoMarketIndex = {
+  total: CryptoIndexMetric;
+  btc: CryptoIndexMetric;
+  alt: CryptoIndexMetric;
+  defi: CryptoIndexMetric;
+  meme: CryptoIndexMetric;
+  risk: { score: number | null; classification: string; coveragePercent: number | null; reliable: boolean };
+  updatedAt: number | null;
+};
+
+// Sector baskets are explicit and transparent. Only active Binance USDT
+// perpetual contracts in these curated lists are included; unknown tokens
+// are never guessed into a sector.
+const CMI_DEFI_SYMBOLS = new Set([
+  'AAVEUSDT','UNIUSDT','LINKUSDT','MKRUSDT','SKYUSDT','COMPUSDT','CRVUSDT',
+  'SNXUSDT','SUSHIUSDT','1INCHUSDT','LDOUSDT','PENDLEUSDT','RUNEUSDT',
+  'DYDXUSDT','GMXUSDT','CAKEUSDT','JUPUSDT','RAYUSDT','ENAUSDT','EIGENUSDT',
+  'ONDOUSDT','JTOUSDT','ZROUSDT','PYTHUSDT','ETHFIUSDT','LQTYUSDT'
+]);
+const CMI_MEME_SYMBOLS = new Set([
+  'DOGEUSDT','SHIBUSDT','PEPEUSDT','FLOKIUSDT','BONKUSDT','WIFUSDT',
+  'BOMEUSDT','1000SATSUSDT','ORDIUSDT','MEMEUSDT','NEIROUSDT','TURBOUSDT',
+  'POPCATUSDT','PONKEUSDT','BRETTUSDT','MEWUSDT','GOATUSDT','PNUTUSDT',
+  'ACTUSDT','1000CHEEMSUSDT','1000BONKUSDT','1000PEPEUSDT'
+]);
+const CMI_STABLE_BASES = new Set([
+  'USDT','USDC','BUSD','FDUSD','TUSD','DAI','USDE','USDS','USDP','USD1',
+  'EUR','EURI','AEUR','USTC','USDD','FRAX','PYUSD'
+]);
+const isCMIEligibleSymbol = (symbol: string) => {
+  const normalized = String(symbol ?? '').toUpperCase();
+  return normalized.endsWith('USDT') && !CMI_STABLE_BASES.has(normalized.slice(0, -4));
+};
+
+function calculateCryptoMarketIndex(
+  tickerSnapshot: any[],
+  activeSymbols: string[],
+  updatedAt: number | null
+): CryptoMarketIndex {
+  const activeSet = new Set(activeSymbols);
+  const tickerBySymbol = new Map<string, any>();
+  for (const ticker of tickerSnapshot) {
+    const symbol = String(ticker?.symbol ?? '').toUpperCase();
+    if (symbol && activeSet.has(symbol)) tickerBySymbol.set(symbol, ticker);
+  }
+
+  const makeIndex = (symbols: string[], minCoverage = 80, minConstituents = 3): CryptoIndexMetric => {
+    const expectedSymbols = symbols.filter(symbol => activeSet.has(symbol));
+    let weightedReturn = 0;
+    let totalWeight = 0;
+    let valid = 0;
+
+    for (const symbol of expectedSymbols) {
+      const ticker = tickerBySymbol.get(symbol);
+      const change = Number(ticker?.priceChangePercent);
+      const quoteVolume = Number(ticker?.quoteVolume);
+      if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
+
+      // Square-root quote-volume weighting reduces the dominance of the
+      // largest contracts while still favoring liquid, tradable markets.
+      const weight = Math.sqrt(quoteVolume);
+      if (!Number.isFinite(weight) || weight <= 0) continue;
+      weightedReturn += change * weight;
+      totalWeight += weight;
+      valid++;
+    }
+
+    const coveragePercent = expectedSymbols.length > 0
+      ? Math.min(100, valid / expectedSymbols.length * 100)
+      : null;
+    const reliable = coveragePercent !== null && coveragePercent >= minCoverage &&
+      expectedSymbols.length >= minConstituents && valid >= minConstituents;
+    const weightedChange24h = totalWeight > 0 ? weightedReturn / totalWeight : null;
+    // Normalize the weighted 24H return into a bounded -100..+100 index score.
+    const score = weightedChange24h === null
+      ? null
+      : Math.max(-100, Math.min(100, Math.tanh(weightedChange24h / 5) * 100));
+    let classification = 'INSUFFICIENT DATA';
+    if (expectedSymbols.length < minConstituents) classification = 'INSUFFICIENT CONSTITUENTS';
+    else if (score !== null && !reliable) classification = 'PARTIAL DATA';
+    else if (score !== null) {
+      classification = score >= 35 ? 'STRONG BULLISH'
+        : score >= 12 ? 'BULLISH'
+        : score <= -35 ? 'STRONG BEARISH'
+        : score <= -12 ? 'BEARISH'
+        : 'NEUTRAL';
+    }
+    return { score: reliable ? score : null, weightedChange24h: reliable ? weightedChange24h : null,
+      constituents: valid, expected: expectedSymbols.length, coveragePercent, reliable, classification };
+  };
+
+  const eligibleSymbols = activeSymbols.filter(isCMIEligibleSymbol);
+  const allSymbols = eligibleSymbols;
+  const altSymbols = eligibleSymbols.filter(symbol => symbol !== 'BTCUSDT');
+  const btc = makeIndex(eligibleSymbols.includes('BTCUSDT') ? ['BTCUSDT'] : [], 100, 1);
+  const total = makeIndex(allSymbols);
+  const alt = makeIndex(altSymbols);
+  const defi = makeIndex(Array.from(CMI_DEFI_SYMBOLS));
+  const meme = makeIndex(Array.from(CMI_MEME_SYMBOLS));
+
+  const validChanges: number[] = [];
+  let losers = 0;
+  let totalAbsChange = 0;
+  for (const symbol of eligibleSymbols) {
+    const change = Number(tickerBySymbol.get(symbol)?.priceChangePercent);
+    if (!Number.isFinite(change)) continue;
+    validChanges.push(change);
+    if (change <= -5) losers++;
+    totalAbsChange += Math.abs(change);
+  }
+  const riskCoverage = eligibleSymbols.length > 0
+    ? Math.min(100, validChanges.length / eligibleSymbols.length * 100)
+    : null;
+  const riskReliable = riskCoverage !== null && riskCoverage >= 80;
+  const loserPressure = validChanges.length > 0 ? losers / validChanges.length * 100 : 0;
+  const averageAbsoluteMove = validChanges.length > 0 ? totalAbsChange / validChanges.length : 0;
+  // This is a market-stress proxy, not implied volatility or a derivatives-risk model.
+  const riskScore = riskReliable
+    ? Math.max(0, Math.min(100, loserPressure * 0.65 + Math.min(100, averageAbsoluteMove * 5) * 0.35))
+    : null;
+  const riskClassification = riskScore === null ? 'INSUFFICIENT DATA'
+    : riskScore >= 70 ? 'HIGH MARKET STRESS'
+    : riskScore >= 45 ? 'ELEVATED MARKET STRESS'
+    : riskScore >= 25 ? 'MODERATE MARKET STRESS'
+    : 'LOW MARKET STRESS';
+
+  return {
+    total, btc, alt, defi, meme,
+    risk: { score: riskScore, classification: riskClassification, coveragePercent: riskCoverage, reliable: riskReliable },
+    updatedAt
+  };
+}
+
 // Market breadth is sourced from a dedicated all-symbol Binance ticker
 // snapshot, not from progressively refreshed technical-analysis signal rows.
 const marketBreadth = useMemo(
   () => calculateMarketBreadth(marketBreadthTickerSnapshot, activeFuturesSymbols.length),
   [marketBreadthTickerSnapshot, activeFuturesSymbols.length]
+);
+
+// CMI reuses the same all-symbol ticker snapshot as Market Breadth.
+// No additional Binance requests, candle downloads, or per-row recalculation.
+const cryptoMarketIndex = useMemo(
+  () => calculateCryptoMarketIndex(
+    marketBreadthTickerSnapshot,
+    activeFuturesSymbols,
+    marketBreadthSnapshotUpdatedAt
+  ),
+  [marketBreadthTickerSnapshot, activeFuturesSymbols, marketBreadthSnapshotUpdatedAt]
 );
 
 type MarketBreadthDynamics = {
@@ -5903,7 +6058,7 @@ latestRSI,
 
       const activeSet = new Set(symbols);
       const nextTickerMap: Record<string, any> = {};
-      const nextBreadthSnapshot: Array<{ symbol: string; priceChangePercent: any }> = [];
+      const nextBreadthSnapshot: Array<{ symbol: string; priceChangePercent: any; quoteVolume: any }> = [];
 
       for (const ticker of tickerRows) {
         const tickerSymbol = ticker?.symbol;
@@ -5911,7 +6066,8 @@ latestRSI,
         nextTickerMap[tickerSymbol] = ticker;
         nextBreadthSnapshot.push({
           symbol: tickerSymbol,
-          priceChangePercent: ticker.priceChangePercent
+          priceChangePercent: ticker.priceChangePercent,
+          quoteVolume: ticker.quoteVolume
         });
       }
 
@@ -6968,6 +7124,54 @@ latestRSI,
         <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
       </div>
 	</div>
+
+{/* Crypto Market Index — market-level performance dashboard, independent of coin signals. */}
+<div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div className="text-white text-sm font-semibold">🌐 Crypto Market Index (CMI)</div>
+    <span className="text-[10px] text-gray-500">Binance USDT perpetuals · liquidity-weighted 24H returns · refreshes with shared ticker snapshot · {cryptoMarketIndex.updatedAt === null ? 'waiting for snapshot' : `updated ${new Date(cryptoMarketIndex.updatedAt).toLocaleTimeString()}`}</span>
+  </div>
+  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+    {([
+      ['TOTAL', cryptoMarketIndex.total, 'Overall active USDT perpetual market'],
+      ['BTC', cryptoMarketIndex.btc, 'Bitcoin'],
+      ['ALT', cryptoMarketIndex.alt, 'All active contracts excluding BTC'],
+      ['DeFi', cryptoMarketIndex.defi, 'Curated DeFi contract basket'],
+      ['MEME', cryptoMarketIndex.meme, 'Curated meme-token contract basket']
+    ] as const).map(([label, metric, description]) => (
+      <div key={label} className="rounded bg-gray-800 p-2 min-w-0">
+        <div className="flex items-center justify-between gap-1">
+          <div className="text-gray-300 font-semibold">{label} Index</div>
+          <div className={`font-bold tabular-nums ${(metric.score ?? 0) > 0 ? 'text-green-400' : (metric.score ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+            {metric.score === null ? '—' : `${metric.score > 0 ? '+' : ''}${metric.score.toFixed(1)}`}
+          </div>
+        </div>
+        <div className="text-[10px] text-gray-500 mt-1">{description}</div>
+        <div className="text-[10px] text-gray-400 mt-2">{metric.classification}</div>
+        <div className="text-[10px] text-gray-500 mt-1">
+          24H weighted change: {metric.weightedChange24h === null ? '—' : `${metric.weightedChange24h > 0 ? '+' : ''}${metric.weightedChange24h.toFixed(2)}%`}
+        </div>
+        <div className="text-[10px] text-gray-500">
+          Coverage: {metric.coveragePercent === null ? '—' : `${metric.coveragePercent.toFixed(1)}%`} · {metric.constituents}/{metric.expected} active contracts
+        </div>
+      </div>
+    ))}
+    <div className="rounded bg-gray-800 p-2 min-w-0">
+      <div className="flex items-center justify-between gap-1">
+        <div className="text-gray-300 font-semibold">Market Risk</div>
+        <div className={`font-bold tabular-nums ${(cryptoMarketIndex.risk.score ?? 0) >= 45 ? 'text-red-400' : 'text-amber-300'}`}>
+          {cryptoMarketIndex.risk.score === null ? '—' : `${cryptoMarketIndex.risk.score.toFixed(1)}/100`}
+        </div>
+      </div>
+      <div className="text-[10px] text-gray-500 mt-1">Downside pressure + average absolute 24H move; stress proxy, not implied volatility</div>
+      <div className="text-[10px] text-gray-400 mt-2">{cryptoMarketIndex.risk.classification}</div>
+      <div className="text-[10px] text-gray-500 mt-1">Coverage: {cryptoMarketIndex.risk.coveragePercent === null ? '—' : `${cryptoMarketIndex.risk.coveragePercent.toFixed(1)}%`}</div>
+    </div>
+  </div>
+  <div className="text-[10px] text-gray-500 mt-3">
+    Index score: −100 to +100, derived from square-root quote-volume-weighted 24H returns. DeFi/MEME use transparent curated baskets. CMI provides market context only; it does not alter individual BUY/SELL signals or existing filters.
+  </div>
+</div>
 
 {/* 24H Market Breadth — independent market-wide distribution using existing ticker data. */}
 <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
