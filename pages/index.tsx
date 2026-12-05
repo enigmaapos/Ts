@@ -2623,12 +2623,12 @@ const filteredAndSortedSignals = useMemo(() => {
     let result = typeof a.value === 'number' && typeof b.value === 'number'
       ? a.value - b.value
       : String(a.value).localeCompare(String(b.value), undefined, { numeric: true, sensitivity: 'base' });
-    if (result === 0) {
-      result = String(a.signal.symbol ?? '').localeCompare(String(b.signal.symbol ?? ''));
+    if (result !== 0) {
+      const activeOrder = specializedSort?.order ?? sortOrder;
+      return activeOrder === 'asc' ? result : -result;
     }
-    if (result === 0) result = a.index - b.index;
-    const activeOrder = specializedSort?.order ?? sortOrder;
-    return activeOrder === 'asc' ? result : -result;
+    const symbolTieBreak = String(a.signal.symbol ?? '').localeCompare(String(b.signal.symbol ?? ''));
+    return symbolTieBreak || (a.index - b.index);
   });
   return decorated.map(item => item.signal);
 }, [filteredSignals, sortField, sortOrder, accumulationFilter, weakPumpDumpFilter, accumulationSortOrder, weakPumpDumpSortOrder]);
@@ -3095,6 +3095,11 @@ const marketBreadth = useMemo(() => calculateMarketBreadth(signals, activeFuture
 type MarketBreadthDynamics = {
   bullishDelta: number | null;
   bearishDelta: number | null;
+  stablePercent: number | null;
+  directionalParticipationPercent: number | null;
+  neutralizationDelta: number | null;
+  directionalParticipationDelta: number | null;
+  neutralizationPhase: string;
   momentum: string;
   btcChange: number | null;
   altImbalance: number | null;
@@ -3105,6 +3110,11 @@ const [marketBreadthCycle, setMarketBreadthCycle] = useState(0);
 const [marketBreadthDynamics, setMarketBreadthDynamics] = useState<MarketBreadthDynamics>({
   bullishDelta: null,
   bearishDelta: null,
+  stablePercent: null,
+  directionalParticipationPercent: null,
+  neutralizationDelta: null,
+  directionalParticipationDelta: null,
+  neutralizationPhase: 'WAITING FOR FULL MARKET SCAN',
   momentum: 'WAITING FOR FULL MARKET SCAN',
   btcChange: null,
   altImbalance: null,
@@ -3124,12 +3134,18 @@ useEffect(() => {
     setMarketBreadthDynamics({
       bullishDelta: null,
       bearishDelta: null,
+      stablePercent: null,
+      directionalParticipationPercent: null,
+      neutralizationDelta: null,
+      directionalParticipationDelta: null,
+      neutralizationPhase: 'INSUFFICIENT FULL-CYCLE COVERAGE',
       momentum: 'INSUFFICIENT FULL-CYCLE COVERAGE',
       btcChange: null,
       altImbalance: null,
       divergence: 'INSUFFICIENT DATA',
       completedCycles: marketBreadthCycle
     });
+    previousCompletedBreadthRef.current = null;
     return;
   }
 
@@ -3139,6 +3155,36 @@ useEffect(() => {
   const imbalanceDelta = previous?.imbalance == null || marketBreadth.imbalance == null
     ? null
     : marketBreadth.imbalance - previous.imbalance;
+  const stablePercent = marketBreadth.valid > 0
+    ? marketBreadth.stable / marketBreadth.valid * 100
+    : null;
+  const previousStablePercent = previous && previous.valid > 0
+    ? previous.stable / previous.valid * 100
+    : null;
+  const neutralizationDelta = stablePercent === null || previousStablePercent === null
+    ? null
+    : stablePercent - previousStablePercent;
+  const directionalParticipationPercent = marketBreadth.participationPercent;
+  const directionalParticipationDelta = directionalParticipationPercent === null || previous?.participationPercent == null
+    ? null
+    : directionalParticipationPercent - previous.participationPercent;
+
+  let neutralizationPhase = 'BASELINE — WAITING FOR NEXT FULL SCAN';
+  if (neutralizationDelta !== null && directionalParticipationDelta !== null) {
+    if (neutralizationDelta >= 2 && directionalParticipationDelta <= -2) {
+      neutralizationPhase = 'MARKET COMPRESSION — NEUTRALIZATION RISING';
+    } else if (neutralizationDelta <= -2 && directionalParticipationDelta >= 2) {
+      if (imbalanceDelta !== null && imbalanceDelta >= 2) neutralizationPhase = 'BULLISH DIRECTIONAL EXPANSION';
+      else if (imbalanceDelta !== null && imbalanceDelta <= -2) neutralizationPhase = 'BEARISH DIRECTIONAL EXPANSION';
+      else neutralizationPhase = 'DIRECTIONAL EXPANSION — DIRECTION NOT CLEAR';
+    } else if (neutralizationDelta >= 2) {
+      neutralizationPhase = 'NEUTRALIZATION RISING';
+    } else if (neutralizationDelta <= -2) {
+      neutralizationPhase = 'NEUTRALIZATION FALLING';
+    } else {
+      neutralizationPhase = 'NEUTRALIZATION STABLE';
+    }
+  }
 
   let momentum = 'BASELINE — WAITING FOR NEXT FULL SCAN';
   if (imbalanceDelta !== null) {
@@ -3147,14 +3193,29 @@ useEffect(() => {
     else momentum = 'BREADTH MOMENTUM STABLE';
   }
 
-  const btc = signals.find((item: any) => String(item?.symbol ?? '').toUpperCase() === 'BTCUSDT');
-  const btcRaw = btc?.priceChangePercent;
-  const btcChange = btcRaw == null || btcRaw === '' ? null : Number(btcRaw);
-  const validBtcChange = btcChange !== null && Number.isFinite(btcChange) ? btcChange : null;
-  const altItems = signals.filter((item: any) => String(item?.symbol ?? '').toUpperCase() !== 'BTCUSDT');
+  let validBtcChange: number | null = null;
+  let altWinners = 0;
+  let altStable = 0;
+  let altLosers = 0;
+  for (const item of signals) {
+    const symbol = String(item?.symbol ?? '').toUpperCase();
+    const raw = item?.priceChangePercent;
+    const change = raw == null || raw === '' ? Number.NaN : Number(raw);
+    if (symbol === 'BTCUSDT') {
+      validBtcChange = Number.isFinite(change) ? change : null;
+      continue;
+    }
+    if (!Number.isFinite(change)) continue;
+    if (change >= 5) altWinners++;
+    else if (change <= -5) altLosers++;
+    else altStable++;
+  }
+  const altValid = altWinners + altStable + altLosers;
   const altExpected = Math.max(0, activeFuturesSymbols.length - (activeFuturesSymbols.includes('BTCUSDT') ? 1 : 0));
-  const altBreadth = calculateMarketBreadth(altItems, altExpected);
-  const altImbalance = altBreadth.isReliable ? altBreadth.imbalance : null;
+  const altCoverage = altExpected > 0 ? altValid / altExpected * 100 : 0;
+  const altImbalance = altValid > 0 && altCoverage >= 80
+    ? (altWinners - altLosers) / altValid * 100
+    : null;
 
   let divergence = 'NO CLEAR BTC / ALT DIVERGENCE';
   if (validBtcChange !== null && altImbalance !== null) {
@@ -3169,6 +3230,11 @@ useEffect(() => {
   setMarketBreadthDynamics({
     bullishDelta,
     bearishDelta,
+    stablePercent,
+    directionalParticipationPercent,
+    neutralizationDelta,
+    directionalParticipationDelta,
+    neutralizationPhase,
     momentum,
     btcChange: validBtcChange,
     altImbalance,
@@ -6815,7 +6881,7 @@ latestRSI,
   </div>
   <div className="grid grid-cols-3 gap-2 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Strong winners ≥ +5%</div><div className="text-xl font-bold text-green-400 tabular-nums">{marketBreadth.winners.toLocaleString()}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Stable −5% to +5%</div><div className="text-xl font-bold text-gray-200 tabular-nums">{marketBreadth.stable.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Stable between −5% and +5%</div><div className="text-xl font-bold text-gray-200 tabular-nums">{marketBreadth.stable.toLocaleString()}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Strong losers ≤ −5%</div><div className="text-xl font-bold text-red-400 tabular-nums">{marketBreadth.losers.toLocaleString()}</div></div>
   </div>
   <div className="mt-3 h-3 rounded-full overflow-hidden bg-gray-700 flex" aria-label="24H market breadth distribution">
@@ -6837,6 +6903,32 @@ latestRSI,
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Breadth momentum</div><div className="font-bold text-cyan-300">{marketBreadthDynamics.momentum}</div><div className="text-[10px] text-gray-500 mt-1">{marketBreadthDynamics.bullishDelta === null ? 'Bullish —' : `Bullish ${marketBreadthDynamics.bullishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bullishDelta.toFixed(2)} pp`} · {marketBreadthDynamics.bearishDelta === null ? 'Bearish —' : `Bearish ${marketBreadthDynamics.bearishDelta > 0 ? '+' : ''}${marketBreadthDynamics.bearishDelta.toFixed(2)} pp`}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">BTC 24H change</div><div className={`font-bold ${(marketBreadthDynamics.btcChange ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.btcChange ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.btcChange === null ? '—' : `${marketBreadthDynamics.btcChange > 0 ? '+' : ''}${marketBreadthDynamics.btcChange.toFixed(2)}%`}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Altcoin breadth imbalance</div><div className={`font-bold ${(marketBreadthDynamics.altImbalance ?? 0) > 0 ? 'text-green-400' : (marketBreadthDynamics.altImbalance ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>{marketBreadthDynamics.altImbalance === null ? '—' : `${marketBreadthDynamics.altImbalance > 0 ? '+' : ''}${marketBreadthDynamics.altImbalance.toFixed(2)} pp`}</div></div>
+  </div>
+  <div className="mt-3 border border-violet-800 rounded-lg bg-gray-950 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <div className="text-sm font-semibold text-violet-300">〰️ Market Neutralization Monitor</div>
+      <span className="text-[10px] text-gray-500">Compared with previous completed full-universe scan</span>
+    </div>
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+      <div className="rounded bg-gray-800 p-2">
+        <div className="text-gray-400">Neutralization</div>
+        <div className="text-lg font-bold text-violet-300 tabular-nums">{marketBreadthDynamics.stablePercent === null ? '—' : `${marketBreadthDynamics.stablePercent.toFixed(2)}%`}</div>
+      </div>
+      <div className="rounded bg-gray-800 p-2">
+        <div className="text-gray-400">Directional participation</div>
+        <div className="text-lg font-bold text-cyan-300 tabular-nums">{marketBreadthDynamics.directionalParticipationPercent === null ? '—' : `${marketBreadthDynamics.directionalParticipationPercent.toFixed(2)}%`}</div>
+      </div>
+      <div className="rounded bg-gray-800 p-2">
+        <div className="text-gray-400">Neutralization change</div>
+        <div className={`text-lg font-bold tabular-nums ${(marketBreadthDynamics.neutralizationDelta ?? 0) > 0 ? 'text-violet-300' : (marketBreadthDynamics.neutralizationDelta ?? 0) < 0 ? 'text-cyan-300' : 'text-gray-300'}`}>{marketBreadthDynamics.neutralizationDelta === null ? '—' : `${marketBreadthDynamics.neutralizationDelta > 0 ? '+' : ''}${marketBreadthDynamics.neutralizationDelta.toFixed(2)} pp`}</div>
+      </div>
+      <div className="rounded bg-gray-800 p-2">
+        <div className="text-gray-400">Participation change</div>
+        <div className={`text-lg font-bold tabular-nums ${(marketBreadthDynamics.directionalParticipationDelta ?? 0) > 0 ? 'text-cyan-300' : (marketBreadthDynamics.directionalParticipationDelta ?? 0) < 0 ? 'text-violet-300' : 'text-gray-300'}`}>{marketBreadthDynamics.directionalParticipationDelta === null ? '—' : `${marketBreadthDynamics.directionalParticipationDelta > 0 ? '+' : ''}${marketBreadthDynamics.directionalParticipationDelta.toFixed(2)} pp`}</div>
+      </div>
+    </div>
+    <div className="mt-2 text-sm font-bold text-violet-200">{marketBreadthDynamics.neutralizationPhase}</div>
+    <p className="mt-1 text-[10px] text-gray-500">Rising neutralization with falling directional participation indicates compression, not a confirmed reversal or a prediction of the next direction. Directional expansion is labeled bullish or bearish only when breadth imbalance also moves clearly in that direction.</p>
   </div>
   <div className="mt-2 text-xs text-cyan-300 font-semibold">BTC / Altcoin divergence: {marketBreadthDynamics.divergence}</div>
   <div className="text-[10px] text-gray-500 mt-1">Momentum compares completed full-universe scan cycles, not individual 30-symbol batches. BTC/alt divergence requires reliable altcoin sample coverage.</div>
