@@ -2087,6 +2087,10 @@ function calculateExtremeUpsidePotential(args: {
 
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
+  // Dedicated all-symbol 24H ticker snapshot: market breadth must not depend
+  // on which technical-analysis batches have finished or on stale signal rows.
+  const [marketBreadthTickerSnapshot, setMarketBreadthTickerSnapshot] = useState<any[]>([]);
+  const [marketBreadthSnapshotUpdatedAt, setMarketBreadthSnapshotUpdatedAt] = useState<number | null>(null);
   const analyzedSymbolSet = useMemo(() => new Set(signals.map((s: any) => s.symbol)), [signals]);
   // Latest all-symbol Binance USDⓈ-M funding-rate snapshot.
   const [fundingRates, setFundingRates] = useState<Record<string, number>>({});
@@ -2692,7 +2696,7 @@ const sortByMasterOrder = (rows: any[]) => [...rows].sort((a: any, b: any) => {
 
 const srRejectionRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) => {
   if (!masterVisibleSymbolSet.has(s.symbol)) return false;
-  const symbolMatches = !search.trim() || String(s.symbol ?? '').toLowerCase().includes(search.trim().toLowerCase());
+  const symbolMatches = !searchTerm || String(s.symbol ?? '').toLowerCase().includes(searchTerm);
   const isFavorite = favorites.has(s.symbol);
   const favoriteMatches = coinListView === 'all' ||
     (coinListView === 'favorites' ? isFavorite : !isFavorite);
@@ -2703,7 +2707,7 @@ const srRejectionRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) 
   if (srRejectionFilter === 'testing') return status === 'TESTING' || status === 'REJECTION FORMING';
   if (srRejectionFilter === 'waiting') return status === 'WAITING FOR TEST';
   return true;
-})), [signals, masterVisibleSymbolSet, search, favorites, coinListView, srRejectionFilter, sortField, sortOrder]);
+})), [signals, masterVisibleSymbolSet, searchTerm, favorites, coinListView, srRejectionFilter, sortField, sortOrder]);
 
 const dailyReversalRows = useMemo(() => sortByMasterOrder(signals.filter((s: any) => {
   if (!masterVisibleSymbolSet.has(s.symbol)) return false;
@@ -3090,7 +3094,12 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
   return { ...msi, bullishPercent, bearishPercent, directionalAgreement, score: bullishPercent, classification };
 }
 
-const marketBreadth = useMemo(() => calculateMarketBreadth(signals, activeFuturesSymbols.length), [signals, activeFuturesSymbols.length]);
+// Market breadth is sourced from a dedicated all-symbol Binance ticker
+// snapshot, not from progressively refreshed technical-analysis signal rows.
+const marketBreadth = useMemo(
+  () => calculateMarketBreadth(marketBreadthTickerSnapshot, activeFuturesSymbols.length),
+  [marketBreadthTickerSnapshot, activeFuturesSymbols.length]
+);
 
 type MarketBreadthDynamics = {
   bullishDelta: number | null;
@@ -3104,9 +3113,9 @@ type MarketBreadthDynamics = {
   btcChange: number | null;
   altImbalance: number | null;
   divergence: string;
-  completedCycles: number;
+  completedSnapshots: number;
 };
-const [marketBreadthCycle, setMarketBreadthCycle] = useState(0);
+const [marketBreadthSnapshotCycle, setMarketBreadthSnapshotCycle] = useState(0);
 const [marketBreadthDynamics, setMarketBreadthDynamics] = useState<MarketBreadthDynamics>({
   bullishDelta: null,
   bearishDelta: null,
@@ -3114,21 +3123,21 @@ const [marketBreadthDynamics, setMarketBreadthDynamics] = useState<MarketBreadth
   directionalParticipationPercent: null,
   neutralizationDelta: null,
   directionalParticipationDelta: null,
-  neutralizationPhase: 'WAITING FOR FULL MARKET SCAN',
-  momentum: 'WAITING FOR FULL MARKET SCAN',
+  neutralizationPhase: 'WAITING FOR FULL-MARKET TICKER SNAPSHOT',
+  momentum: 'WAITING FOR FULL-MARKET TICKER SNAPSHOT',
   btcChange: null,
   altImbalance: null,
   divergence: 'WAITING FOR DATA',
-  completedCycles: 0
+  completedSnapshots: 0
 });
 const previousCompletedBreadthRef = useRef<MarketBreadth | null>(null);
-const lastProcessedBreadthCycleRef = useRef(0);
+const lastProcessedBreadthSnapshotCycleRef = useRef(0);
 
-// Momentum is compared only after a complete pass through the active symbol
-// universe, not after each 30-symbol partial batch.
+// Momentum is compared only after a successful all-symbol 24H ticker refresh,
+// not after individual technical-analysis batches.
 useEffect(() => {
-  if (marketBreadthCycle <= lastProcessedBreadthCycleRef.current) return;
-  lastProcessedBreadthCycleRef.current = marketBreadthCycle;
+  if (marketBreadthSnapshotCycle <= lastProcessedBreadthSnapshotCycleRef.current) return;
+  lastProcessedBreadthSnapshotCycleRef.current = marketBreadthSnapshotCycle;
 
   if (!marketBreadth.isReliable || marketBreadth.bullishPercent === null || marketBreadth.bearishPercent === null) {
     setMarketBreadthDynamics({
@@ -3138,12 +3147,12 @@ useEffect(() => {
       directionalParticipationPercent: null,
       neutralizationDelta: null,
       directionalParticipationDelta: null,
-      neutralizationPhase: 'INSUFFICIENT FULL-CYCLE COVERAGE',
-      momentum: 'INSUFFICIENT FULL-CYCLE COVERAGE',
+      neutralizationPhase: 'INSUFFICIENT FULL-MARKET TICKER COVERAGE',
+      momentum: 'INSUFFICIENT FULL-MARKET TICKER COVERAGE',
       btcChange: null,
       altImbalance: null,
       divergence: 'INSUFFICIENT DATA',
-      completedCycles: marketBreadthCycle
+      completedSnapshots: marketBreadthSnapshotCycle
     });
     previousCompletedBreadthRef.current = null;
     return;
@@ -3169,7 +3178,7 @@ useEffect(() => {
     ? null
     : directionalParticipationPercent - previous.participationPercent;
 
-  let neutralizationPhase = 'BASELINE — WAITING FOR NEXT FULL SCAN';
+  let neutralizationPhase = 'BASELINE — WAITING FOR NEXT FULL-MARKET TICKER SNAPSHOT';
   if (neutralizationDelta !== null && directionalParticipationDelta !== null) {
     if (neutralizationDelta >= 2 && directionalParticipationDelta <= -2) {
       neutralizationPhase = 'MARKET COMPRESSION — NEUTRALIZATION RISING';
@@ -3186,7 +3195,7 @@ useEffect(() => {
     }
   }
 
-  let momentum = 'BASELINE — WAITING FOR NEXT FULL SCAN';
+  let momentum = 'BASELINE — WAITING FOR NEXT FULL-MARKET TICKER SNAPSHOT';
   if (imbalanceDelta !== null) {
     if (imbalanceDelta >= 2) momentum = 'BULLISH BREADTH IMPROVING';
     else if (imbalanceDelta <= -2) momentum = 'BEARISH BREADTH IMPROVING';
@@ -3197,7 +3206,7 @@ useEffect(() => {
   let altWinners = 0;
   let altStable = 0;
   let altLosers = 0;
-  for (const item of signals) {
+  for (const item of marketBreadthTickerSnapshot) {
     const symbol = String(item?.symbol ?? '').toUpperCase();
     const raw = item?.priceChangePercent;
     const change = raw == null || raw === '' ? Number.NaN : Number(raw);
@@ -3239,10 +3248,10 @@ useEffect(() => {
     btcChange: validBtcChange,
     altImbalance,
     divergence,
-    completedCycles: marketBreadthCycle
+    completedSnapshots: marketBreadthSnapshotCycle
   });
   previousCompletedBreadthRef.current = marketBreadth;
-}, [marketBreadthCycle, marketBreadth, signals, activeFuturesSymbols]);
+}, [marketBreadthSnapshotCycle, marketBreadth, marketBreadthTickerSnapshot, activeFuturesSymbols]);
 
 // Compute MSI exactly once per analyzed coin per signal snapshot. Both the
 // market aggregate and row cells reuse this same result map.
@@ -3479,8 +3488,12 @@ type TimeframeTransitionRow = TimeframeMarketState & {
 };
 const [timeframeTransitions, setTimeframeTransitions] = useState<TimeframeTransitionRow[]>([]);
 const previousTimeframeSnapshotRef = useRef<Record<string, TimeframeMarketState> | null>(null);
+const [analysisScanCycle, setAnalysisScanCycle] = useState(0);
+const lastProcessedTimeframeCycleRef = useRef(0);
 
 useEffect(() => {
+  if (analysisScanCycle <= lastProcessedTimeframeCycleRef.current) return;
+  lastProcessedTimeframeCycleRef.current = analysisScanCycle;
   const previous = previousTimeframeSnapshotRef.current;
   const rows = ['15m', '2h', '4h', '1d'].map((timeframe) => {
     const current = timeframeMarketSnapshot[timeframe];
@@ -3512,7 +3525,7 @@ useEffect(() => {
   });
   setTimeframeTransitions(rows);
   previousTimeframeSnapshotRef.current = timeframeMarketSnapshot;
-}, [timeframeMarketSnapshot]);
+}, [timeframeMarketSnapshot, analysisScanCycle]);
 
 // Dashboard counts intentionally use the complete analyzed signal set,
 // independently of the table filters and pagination.
@@ -3608,6 +3621,25 @@ const signalCounts = useMemo(() => {
     setScannerStatus('starting');
     setScannerProgress({ completed: 0, total: 0 });
     setNextScanAt(null);
+    setMarketBreadthTickerSnapshot([]);
+    setMarketBreadthSnapshotUpdatedAt(null);
+    previousCompletedBreadthRef.current = null;
+    previousTimeframeSnapshotRef.current = null;
+    setTimeframeTransitions([]);
+    setMarketBreadthDynamics({
+      bullishDelta: null,
+      bearishDelta: null,
+      stablePercent: null,
+      directionalParticipationPercent: null,
+      neutralizationDelta: null,
+      directionalParticipationDelta: null,
+      neutralizationPhase: 'WAITING FOR FULL-MARKET TICKER SNAPSHOT',
+      momentum: 'WAITING FOR FULL-MARKET TICKER SNAPSHOT',
+      btcChange: null,
+      altImbalance: null,
+      divergence: 'WAITING FOR DATA',
+      completedSnapshots: lastProcessedBreadthSnapshotCycleRef.current
+    });
 
     // Binance-safe throughput optimization:
     // - 30 symbols are analysed per scan cycle so the full market populates sooner
@@ -3629,6 +3661,11 @@ const signalCounts = useMemo(() => {
     let ratePauseUntil = 0;
     let lastFundingRefreshAt = 0;
     const FUNDING_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+    // One all-symbol ticker request replaces one 24H ticker request per coin.
+    // Refresh every 60 seconds; technical analysis reuses this in-memory map.
+    let ticker24hBySymbol: Record<string, any> = {};
+    let lastTickerRefreshAt = 0;
+    const TICKER_REFRESH_INTERVAL_MS = 60 * 1000;
 
     const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -3871,13 +3908,20 @@ const getSessions = (timeframe?: Timeframe) => {
 
     const fetchAndAnalyze = async (symbol: string, interval: string) => {
   try {
-    const [raw, ticker24h] = await Promise.all([
-      fetchKlines(symbol, interval, `${symbol} klines`),
-      safeFetchJson<any>(
+    const raw = await fetchKlines(symbol, interval, `${symbol} klines`);
+    let ticker24h = ticker24hBySymbol[symbol];
+
+    // Fallback is only used when the all-symbol snapshot does not contain
+    // this contract (for example, a newly listed symbol during refresh).
+    if (!ticker24h) {
+      ticker24h = await safeFetchJson<any>(
         `https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${symbol}`,
-        `${symbol} 24h ticker`
-      )
-    ]);
+        `${symbol} 24h ticker fallback`
+      );
+      if (ticker24h && typeof ticker24h.symbol === 'string') {
+        ticker24hBySymbol[symbol] = ticker24h;
+      }
+    }
 
         const candles: Candle[] = raw.map((c: any) => ({
           timestamp: +c[0],
@@ -5844,6 +5888,51 @@ latestRSI,
   setScannerStatus('scanning');
   setNextScanAt(null);
 
+  // Refresh one complete 24H ticker snapshot for the active USDT perpetual
+  // universe. This feeds Market Breadth + the overall MSI and is reused by
+  // every symbol analysis until the next refresh.
+  if (Date.now() - lastTickerRefreshAt >= TICKER_REFRESH_INTERVAL_MS || Object.keys(ticker24hBySymbol).length === 0) {
+    try {
+      const tickerRows = await safeFetchJson<any[]>(
+        "https://fapi.binance.com/fapi/v1/ticker/24hr",
+        "all-symbol 24h ticker snapshot"
+      );
+      if (!Array.isArray(tickerRows)) {
+        throw new Error('Unexpected all-symbol 24H ticker response');
+      }
+
+      const activeSet = new Set(symbols);
+      const nextTickerMap: Record<string, any> = {};
+      const nextBreadthSnapshot: Array<{ symbol: string; priceChangePercent: any }> = [];
+
+      for (const ticker of tickerRows) {
+        const tickerSymbol = ticker?.symbol;
+        if (typeof tickerSymbol !== 'string' || !activeSet.has(tickerSymbol)) continue;
+        nextTickerMap[tickerSymbol] = ticker;
+        nextBreadthSnapshot.push({
+          symbol: tickerSymbol,
+          priceChangePercent: ticker.priceChangePercent
+        });
+      }
+
+      if (Object.keys(nextTickerMap).length > 0) {
+        ticker24hBySymbol = nextTickerMap;
+        lastTickerRefreshAt = Date.now();
+        if (isMounted) {
+          setMarketBreadthTickerSnapshot(nextBreadthSnapshot);
+          setMarketBreadthSnapshotUpdatedAt(lastTickerRefreshAt);
+          setMarketBreadthSnapshotCycle(prev => prev + 1);
+        }
+      } else {
+        throw new Error('All-symbol ticker response contained no active USDT perpetual contracts');
+      }
+    } catch (tickerError: any) {
+      // Keep the last successful snapshot; do not erase valid breadth data
+      // because of a temporary exchange/network failure.
+      console.warn("All-symbol 24H ticker refresh failed; retaining last successful snapshot:", tickerError?.message || tickerError);
+    }
+  }
+
   // Funding changes less frequently than candle prices. Refresh the all-symbol
   // snapshot every five minutes instead of downloading it for every batch.
   if (Date.now() - lastFundingRefreshAt >= FUNDING_REFRESH_INTERVAL_MS) {
@@ -5869,15 +5958,16 @@ latestRSI,
   }
   }
 
-  const batch = symbols.slice(currentIndex, currentIndex + BATCH_SIZE);
-  const isFinalBatchOfFullCycle = batch.length > 0 && currentIndex + batch.length >= symbols.length;
-  currentIndex += batch.length;
-  if (currentIndex >= symbols.length) currentIndex = 0;
+  const batchStartIndex = currentIndex;
+  const batch = symbols.slice(batchStartIndex, batchStartIndex + BATCH_SIZE);
+  const batchEndIndex = batchStartIndex + batch.length;
+  const isFinalBatchOfFullCycle = batch.length > 0 && batchEndIndex >= symbols.length;
+  currentIndex = isFinalBatchOfFullCycle ? 0 : batchEndIndex;
 
   const results: any[] = [];
 
-  // Process a maximum of 4 symbols concurrently. Each symbol's candle and
-  // ticker requests run together; adaptive backoff still protects Binance.
+  // Process a maximum of 4 symbols concurrently. Each symbol downloads its
+  // candles while reusing the cached all-symbol ticker snapshot.
   for (let offset = 0; offset < batch.length && isMounted; offset += MAX_CONCURRENT) {
     const wave = batch.slice(offset, offset + MAX_CONCURRENT);
 
@@ -5922,8 +6012,12 @@ latestRSI,
       for (const result of results) bySymbol.set(result.symbol, result);
       return Array.from(bySymbol.values());
     });
+  }
+
+  if (isMounted) {
+    setScannerProgress({ completed: batchEndIndex, total: symbols.length });
     if (isFinalBatchOfFullCycle) {
-      setMarketBreadthCycle(prev => prev + 1);
+      setAnalysisScanCycle(prev => prev + 1);
     }
   }
 };
@@ -6780,6 +6874,8 @@ latestRSI,
           setEma14InsideEMA70EMA200Filter('all');
           setFoundationConditionFilter('all');
           setTradeSetupFilter('all');
+          setAccumulationFilter('all');
+          setWeakPumpDumpFilter('all');
           setFundingRateFilter('all');
           setMtfAlignmentFilter('all');
           setMtfTrendDirectionFilter('all');
@@ -6877,7 +6973,7 @@ latestRSI,
 <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
     <div className="text-white text-sm font-semibold">📊 24H Market Breadth Distribution</div>
-    <span className="text-[10px] text-gray-500">Existing 24H ticker data · independent of table filters</span>
+    <span className="text-[10px] text-gray-500">All active USDT perpetuals · refresh ~60s · feeds Overall MSI (20% when coverage ≥80%) · {marketBreadthSnapshotUpdatedAt === null ? 'waiting for snapshot' : `updated ${new Date(marketBreadthSnapshotUpdatedAt).toLocaleTimeString()}`} · independent of table filters</span>
   </div>
   <div className="grid grid-cols-3 gap-2 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Strong winners ≥ +5%</div><div className="text-xl font-bold text-green-400 tabular-nums">{marketBreadth.winners.toLocaleString()}</div></div>
@@ -6934,11 +7030,11 @@ latestRSI,
       </div>
     </div>
   </div>
-  <div className="mt-1 text-[10px] text-gray-500">Winner/loser pressure compares each group's percentage of valid symbols against the previous completed full-universe scan. A rising loser percentage can coexist with stable relative breadth momentum when winners rise similarly.</div>
+  <div className="mt-1 text-[10px] text-gray-500">Winner/loser pressure compares each group's percentage of valid symbols against the previous completed full-universe 24H ticker snapshot. A rising loser percentage can coexist with stable relative breadth momentum when winners rise similarly.</div>
   <div className="mt-3 border border-violet-800 rounded-lg bg-gray-950 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
       <div className="text-sm font-semibold text-violet-300">〰️ Market Neutralization Monitor</div>
-      <span className="text-[10px] text-gray-500">Compared with previous completed full-universe scan</span>
+      <span className="text-[10px] text-gray-500">Compared with previous completed full-universe 24H ticker snapshot</span>
     </div>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
       <div className="rounded bg-gray-800 p-2">
