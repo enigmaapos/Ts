@@ -2118,6 +2118,210 @@ const getMarketCategory = (symbol: string): MarketCategory => {
   return MARKET_CATEGORY_BY_BASE[base] ?? 'Other / Unclassified';
 };
 
+type MarketCategoryStrength = {
+  category: MarketCategory;
+  weightedChange24h: number | null;
+  constituents: number;
+  expected: number;
+  coveragePercent: number | null;
+  reliable: boolean;
+};
+
+function calculateMarketCategoryStrength(
+  tickerSnapshot: any[],
+  activeSymbols: string[]
+): MarketCategoryStrength[] {
+  const tickers = new Map<string, any>();
+  for (const ticker of tickerSnapshot) {
+    const symbol = String(ticker?.symbol ?? '').toUpperCase();
+    if (symbol) tickers.set(symbol, ticker);
+  }
+
+  const accumulators = new Map<MarketCategory, {
+    expected: number; constituents: number; weightedReturn: number; totalWeight: number;
+  }>();
+  for (const category of MARKET_CATEGORY_OPTIONS) {
+    accumulators.set(category, { expected: 0, constituents: 0, weightedReturn: 0, totalWeight: 0 });
+  }
+
+  // One pass over the active universe: O(symbols + ticker rows), not one pass per category.
+  for (const rawSymbol of activeSymbols) {
+    const symbol = String(rawSymbol ?? '').toUpperCase();
+    const category = getMarketCategory(symbol);
+    const bucket = accumulators.get(category)!;
+    bucket.expected++;
+    const ticker = tickers.get(symbol);
+    const change = Number(ticker?.priceChangePercent);
+    const quoteVolume = Number(ticker?.quoteVolume);
+    if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
+    const weight = Math.sqrt(quoteVolume);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    bucket.weightedReturn += change * weight;
+    bucket.totalWeight += weight;
+    bucket.constituents++;
+  }
+
+  return MARKET_CATEGORY_OPTIONS.map((category) => {
+    const bucket = accumulators.get(category)!;
+    const { expected, constituents, weightedReturn, totalWeight } = bucket;
+    const coveragePercent = expected > 0 ? constituents / expected * 100 : null;
+    const minimumConstituents = category === 'Bitcoin' ? 1 : 2;
+    const reliable = expected >= minimumConstituents && constituents >= minimumConstituents &&
+      coveragePercent !== null && coveragePercent >= 80;
+    return {
+      category,
+      weightedChange24h: reliable && totalWeight > 0 ? weightedReturn / totalWeight : null,
+      constituents,
+      expected,
+      coveragePercent,
+      reliable
+    };
+  });
+}
+
+type CryptoIndexMetric = {
+  score: number | null;
+  weightedChange24h: number | null;
+  constituents: number;
+  expected: number;
+  coveragePercent: number | null;
+  reliable: boolean;
+  classification: string;
+};
+
+type CryptoMarketIndex = {
+  total: CryptoIndexMetric;
+  btc: CryptoIndexMetric;
+  alt: CryptoIndexMetric;
+  defi: CryptoIndexMetric;
+  meme: CryptoIndexMetric;
+  risk: { score: number | null; classification: string; coveragePercent: number | null; reliable: boolean };
+  updatedAt: number | null;
+};
+
+// Sector baskets are explicit and transparent. Only active Binance USDT
+// perpetual contracts in these curated lists are included; unknown tokens
+// are never guessed into a sector.
+const CMI_DEFI_SYMBOLS = new Set([
+  'AAVEUSDT','UNIUSDT','LINKUSDT','MKRUSDT','SKYUSDT','COMPUSDT','CRVUSDT',
+  'SNXUSDT','SUSHIUSDT','1INCHUSDT','LDOUSDT','PENDLEUSDT','RUNEUSDT',
+  'DYDXUSDT','GMXUSDT','CAKEUSDT','JUPUSDT','RAYUSDT','ENAUSDT','EIGENUSDT',
+  'ONDOUSDT','JTOUSDT','ZROUSDT','PYTHUSDT','ETHFIUSDT','LQTYUSDT'
+]);
+const CMI_MEME_SYMBOLS = new Set([
+  'DOGEUSDT','SHIBUSDT','PEPEUSDT','FLOKIUSDT','BONKUSDT','WIFUSDT',
+  'BOMEUSDT','1000SATSUSDT','ORDIUSDT','MEMEUSDT','NEIROUSDT','TURBOUSDT',
+  'POPCATUSDT','PONKEUSDT','BRETTUSDT','MEWUSDT','GOATUSDT','PNUTUSDT',
+  'ACTUSDT','1000CHEEMSUSDT','1000BONKUSDT','1000PEPEUSDT'
+]);
+const CMI_STABLE_BASES = new Set([
+  'USDT','USDC','BUSD','FDUSD','TUSD','DAI','USDE','USDS','USDP','USD1',
+  'EUR','EURI','AEUR','USTC','USDD','FRAX','PYUSD'
+]);
+const isCMIEligibleSymbol = (symbol: string) => {
+  const normalized = String(symbol ?? '').toUpperCase();
+  return normalized.endsWith('USDT') && !CMI_STABLE_BASES.has(normalized.slice(0, -4));
+};
+
+function calculateCryptoMarketIndex(
+  tickerSnapshot: any[],
+  activeSymbols: string[],
+  updatedAt: number | null
+): CryptoMarketIndex {
+  const activeSet = new Set(activeSymbols);
+  const tickerBySymbol = new Map<string, any>();
+  for (const ticker of tickerSnapshot) {
+    const symbol = String(ticker?.symbol ?? '').toUpperCase();
+    if (symbol && activeSet.has(symbol)) tickerBySymbol.set(symbol, ticker);
+  }
+
+  const makeIndex = (symbols: string[], minCoverage = 80, minConstituents = 3): CryptoIndexMetric => {
+    const expectedSymbols = symbols.filter(symbol => activeSet.has(symbol));
+    let weightedReturn = 0;
+    let totalWeight = 0;
+    let valid = 0;
+
+    for (const symbol of expectedSymbols) {
+      const ticker = tickerBySymbol.get(symbol);
+      const change = Number(ticker?.priceChangePercent);
+      const quoteVolume = Number(ticker?.quoteVolume);
+      if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
+
+      // Square-root quote-volume weighting reduces the dominance of the
+      // largest contracts while still favoring liquid, tradable markets.
+      const weight = Math.sqrt(quoteVolume);
+      if (!Number.isFinite(weight) || weight <= 0) continue;
+      weightedReturn += change * weight;
+      totalWeight += weight;
+      valid++;
+    }
+
+    const coveragePercent = expectedSymbols.length > 0
+      ? Math.min(100, valid / expectedSymbols.length * 100)
+      : null;
+    const reliable = coveragePercent !== null && coveragePercent >= minCoverage &&
+      expectedSymbols.length >= minConstituents && valid >= minConstituents;
+    const weightedChange24h = totalWeight > 0 ? weightedReturn / totalWeight : null;
+    // Normalize the weighted 24H return into a bounded -100..+100 index score.
+    const score = weightedChange24h === null
+      ? null
+      : Math.max(-100, Math.min(100, Math.tanh(weightedChange24h / 5) * 100));
+    let classification = 'INSUFFICIENT DATA';
+    if (expectedSymbols.length < minConstituents) classification = 'INSUFFICIENT CONSTITUENTS';
+    else if (score !== null && !reliable) classification = 'PARTIAL DATA';
+    else if (score !== null) {
+      classification = score >= 35 ? 'STRONG BULLISH'
+        : score >= 12 ? 'BULLISH'
+        : score <= -35 ? 'STRONG BEARISH'
+        : score <= -12 ? 'BEARISH'
+        : 'NEUTRAL';
+    }
+    return { score: reliable ? score : null, weightedChange24h: reliable ? weightedChange24h : null,
+      constituents: valid, expected: expectedSymbols.length, coveragePercent, reliable, classification };
+  };
+
+  const eligibleSymbols = activeSymbols.filter(isCMIEligibleSymbol);
+  const allSymbols = eligibleSymbols;
+  const altSymbols = eligibleSymbols.filter(symbol => symbol !== 'BTCUSDT');
+  const btc = makeIndex(eligibleSymbols.includes('BTCUSDT') ? ['BTCUSDT'] : [], 100, 1);
+  const total = makeIndex(allSymbols);
+  const alt = makeIndex(altSymbols);
+  const defi = makeIndex(Array.from(CMI_DEFI_SYMBOLS));
+  const meme = makeIndex(Array.from(CMI_MEME_SYMBOLS));
+
+  const validChanges: number[] = [];
+  let losers = 0;
+  let totalAbsChange = 0;
+  for (const symbol of eligibleSymbols) {
+    const change = Number(tickerBySymbol.get(symbol)?.priceChangePercent);
+    if (!Number.isFinite(change)) continue;
+    validChanges.push(change);
+    if (change <= -5) losers++;
+    totalAbsChange += Math.abs(change);
+  }
+  const riskCoverage = eligibleSymbols.length > 0
+    ? Math.min(100, validChanges.length / eligibleSymbols.length * 100)
+    : null;
+  const riskReliable = riskCoverage !== null && riskCoverage >= 80;
+  const loserPressure = validChanges.length > 0 ? losers / validChanges.length * 100 : 0;
+  const averageAbsoluteMove = validChanges.length > 0 ? totalAbsChange / validChanges.length : 0;
+  // This is a market-stress proxy, not implied volatility or a derivatives-risk model.
+  const riskScore = riskReliable
+    ? Math.max(0, Math.min(100, loserPressure * 0.65 + Math.min(100, averageAbsoluteMove * 5) * 0.35))
+    : null;
+  const riskClassification = riskScore === null ? 'INSUFFICIENT DATA'
+    : riskScore >= 70 ? 'HIGH MARKET STRESS'
+    : riskScore >= 45 ? 'ELEVATED MARKET STRESS'
+    : riskScore >= 25 ? 'MODERATE MARKET STRESS'
+    : 'LOW MARKET STRESS';
+
+  return {
+    total, btc, alt, defi, meme,
+    risk: { score: riskScore, classification: riskClassification, coveragePercent: riskCoverage, reliable: riskReliable },
+    updatedAt
+  };
+}
+
 
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
@@ -3130,211 +3334,6 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
   return { ...msi, bullishPercent, bearishPercent, directionalAgreement, score: bullishPercent, classification };
 }
 
-
-
-type MarketCategoryStrength = {
-  category: MarketCategory;
-  weightedChange24h: number | null;
-  constituents: number;
-  expected: number;
-  coveragePercent: number | null;
-  reliable: boolean;
-};
-
-function calculateMarketCategoryStrength(
-  tickerSnapshot: any[],
-  activeSymbols: string[]
-): MarketCategoryStrength[] {
-  const tickers = new Map<string, any>();
-  for (const ticker of tickerSnapshot) {
-    const symbol = String(ticker?.symbol ?? '').toUpperCase();
-    if (symbol) tickers.set(symbol, ticker);
-  }
-
-  const accumulators = new Map<MarketCategory, {
-    expected: number; constituents: number; weightedReturn: number; totalWeight: number;
-  }>();
-  for (const category of MARKET_CATEGORY_OPTIONS) {
-    accumulators.set(category, { expected: 0, constituents: 0, weightedReturn: 0, totalWeight: 0 });
-  }
-
-  // One pass over the active universe: O(symbols + ticker rows), not one pass per category.
-  for (const rawSymbol of activeSymbols) {
-    const symbol = String(rawSymbol ?? '').toUpperCase();
-    const category = getMarketCategory(symbol);
-    const bucket = accumulators.get(category)!;
-    bucket.expected++;
-    const ticker = tickers.get(symbol);
-    const change = Number(ticker?.priceChangePercent);
-    const quoteVolume = Number(ticker?.quoteVolume);
-    if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
-    const weight = Math.sqrt(quoteVolume);
-    if (!Number.isFinite(weight) || weight <= 0) continue;
-    bucket.weightedReturn += change * weight;
-    bucket.totalWeight += weight;
-    bucket.constituents++;
-  }
-
-  return MARKET_CATEGORY_OPTIONS.map((category) => {
-    const bucket = accumulators.get(category)!;
-    const { expected, constituents, weightedReturn, totalWeight } = bucket;
-    const coveragePercent = expected > 0 ? constituents / expected * 100 : null;
-    const minimumConstituents = category === 'Bitcoin' ? 1 : 2;
-    const reliable = expected >= minimumConstituents && constituents >= minimumConstituents &&
-      coveragePercent !== null && coveragePercent >= 80;
-    return {
-      category,
-      weightedChange24h: reliable && totalWeight > 0 ? weightedReturn / totalWeight : null,
-      constituents,
-      expected,
-      coveragePercent,
-      reliable
-    };
-  });
-}
-
-type CryptoIndexMetric = {
-  score: number | null;
-  weightedChange24h: number | null;
-  constituents: number;
-  expected: number;
-  coveragePercent: number | null;
-  reliable: boolean;
-  classification: string;
-};
-
-type CryptoMarketIndex = {
-  total: CryptoIndexMetric;
-  btc: CryptoIndexMetric;
-  alt: CryptoIndexMetric;
-  defi: CryptoIndexMetric;
-  meme: CryptoIndexMetric;
-  risk: { score: number | null; classification: string; coveragePercent: number | null; reliable: boolean };
-  updatedAt: number | null;
-};
-
-// Sector baskets are explicit and transparent. Only active Binance USDT
-// perpetual contracts in these curated lists are included; unknown tokens
-// are never guessed into a sector.
-const CMI_DEFI_SYMBOLS = new Set([
-  'AAVEUSDT','UNIUSDT','LINKUSDT','MKRUSDT','SKYUSDT','COMPUSDT','CRVUSDT',
-  'SNXUSDT','SUSHIUSDT','1INCHUSDT','LDOUSDT','PENDLEUSDT','RUNEUSDT',
-  'DYDXUSDT','GMXUSDT','CAKEUSDT','JUPUSDT','RAYUSDT','ENAUSDT','EIGENUSDT',
-  'ONDOUSDT','JTOUSDT','ZROUSDT','PYTHUSDT','ETHFIUSDT','LQTYUSDT'
-]);
-const CMI_MEME_SYMBOLS = new Set([
-  'DOGEUSDT','SHIBUSDT','PEPEUSDT','FLOKIUSDT','BONKUSDT','WIFUSDT',
-  'BOMEUSDT','1000SATSUSDT','ORDIUSDT','MEMEUSDT','NEIROUSDT','TURBOUSDT',
-  'POPCATUSDT','PONKEUSDT','BRETTUSDT','MEWUSDT','GOATUSDT','PNUTUSDT',
-  'ACTUSDT','1000CHEEMSUSDT','1000BONKUSDT','1000PEPEUSDT'
-]);
-const CMI_STABLE_BASES = new Set([
-  'USDT','USDC','BUSD','FDUSD','TUSD','DAI','USDE','USDS','USDP','USD1',
-  'EUR','EURI','AEUR','USTC','USDD','FRAX','PYUSD'
-]);
-const isCMIEligibleSymbol = (symbol: string) => {
-  const normalized = String(symbol ?? '').toUpperCase();
-  return normalized.endsWith('USDT') && !CMI_STABLE_BASES.has(normalized.slice(0, -4));
-};
-
-function calculateCryptoMarketIndex(
-  tickerSnapshot: any[],
-  activeSymbols: string[],
-  updatedAt: number | null
-): CryptoMarketIndex {
-  const activeSet = new Set(activeSymbols);
-  const tickerBySymbol = new Map<string, any>();
-  for (const ticker of tickerSnapshot) {
-    const symbol = String(ticker?.symbol ?? '').toUpperCase();
-    if (symbol && activeSet.has(symbol)) tickerBySymbol.set(symbol, ticker);
-  }
-
-  const makeIndex = (symbols: string[], minCoverage = 80, minConstituents = 3): CryptoIndexMetric => {
-    const expectedSymbols = symbols.filter(symbol => activeSet.has(symbol));
-    let weightedReturn = 0;
-    let totalWeight = 0;
-    let valid = 0;
-
-    for (const symbol of expectedSymbols) {
-      const ticker = tickerBySymbol.get(symbol);
-      const change = Number(ticker?.priceChangePercent);
-      const quoteVolume = Number(ticker?.quoteVolume);
-      if (!ticker || !Number.isFinite(change) || !Number.isFinite(quoteVolume) || quoteVolume <= 0) continue;
-
-      // Square-root quote-volume weighting reduces the dominance of the
-      // largest contracts while still favoring liquid, tradable markets.
-      const weight = Math.sqrt(quoteVolume);
-      if (!Number.isFinite(weight) || weight <= 0) continue;
-      weightedReturn += change * weight;
-      totalWeight += weight;
-      valid++;
-    }
-
-    const coveragePercent = expectedSymbols.length > 0
-      ? Math.min(100, valid / expectedSymbols.length * 100)
-      : null;
-    const reliable = coveragePercent !== null && coveragePercent >= minCoverage &&
-      expectedSymbols.length >= minConstituents && valid >= minConstituents;
-    const weightedChange24h = totalWeight > 0 ? weightedReturn / totalWeight : null;
-    // Normalize the weighted 24H return into a bounded -100..+100 index score.
-    const score = weightedChange24h === null
-      ? null
-      : Math.max(-100, Math.min(100, Math.tanh(weightedChange24h / 5) * 100));
-    let classification = 'INSUFFICIENT DATA';
-    if (expectedSymbols.length < minConstituents) classification = 'INSUFFICIENT CONSTITUENTS';
-    else if (score !== null && !reliable) classification = 'PARTIAL DATA';
-    else if (score !== null) {
-      classification = score >= 35 ? 'STRONG BULLISH'
-        : score >= 12 ? 'BULLISH'
-        : score <= -35 ? 'STRONG BEARISH'
-        : score <= -12 ? 'BEARISH'
-        : 'NEUTRAL';
-    }
-    return { score: reliable ? score : null, weightedChange24h: reliable ? weightedChange24h : null,
-      constituents: valid, expected: expectedSymbols.length, coveragePercent, reliable, classification };
-  };
-
-  const eligibleSymbols = activeSymbols.filter(isCMIEligibleSymbol);
-  const allSymbols = eligibleSymbols;
-  const altSymbols = eligibleSymbols.filter(symbol => symbol !== 'BTCUSDT');
-  const btc = makeIndex(eligibleSymbols.includes('BTCUSDT') ? ['BTCUSDT'] : [], 100, 1);
-  const total = makeIndex(allSymbols);
-  const alt = makeIndex(altSymbols);
-  const defi = makeIndex(Array.from(CMI_DEFI_SYMBOLS));
-  const meme = makeIndex(Array.from(CMI_MEME_SYMBOLS));
-
-  const validChanges: number[] = [];
-  let losers = 0;
-  let totalAbsChange = 0;
-  for (const symbol of eligibleSymbols) {
-    const change = Number(tickerBySymbol.get(symbol)?.priceChangePercent);
-    if (!Number.isFinite(change)) continue;
-    validChanges.push(change);
-    if (change <= -5) losers++;
-    totalAbsChange += Math.abs(change);
-  }
-  const riskCoverage = eligibleSymbols.length > 0
-    ? Math.min(100, validChanges.length / eligibleSymbols.length * 100)
-    : null;
-  const riskReliable = riskCoverage !== null && riskCoverage >= 80;
-  const loserPressure = validChanges.length > 0 ? losers / validChanges.length * 100 : 0;
-  const averageAbsoluteMove = validChanges.length > 0 ? totalAbsChange / validChanges.length : 0;
-  // This is a market-stress proxy, not implied volatility or a derivatives-risk model.
-  const riskScore = riskReliable
-    ? Math.max(0, Math.min(100, loserPressure * 0.65 + Math.min(100, averageAbsoluteMove * 5) * 0.35))
-    : null;
-  const riskClassification = riskScore === null ? 'INSUFFICIENT DATA'
-    : riskScore >= 70 ? 'HIGH MARKET STRESS'
-    : riskScore >= 45 ? 'ELEVATED MARKET STRESS'
-    : riskScore >= 25 ? 'MODERATE MARKET STRESS'
-    : 'LOW MARKET STRESS';
-
-  return {
-    total, btc, alt, defi, meme,
-    risk: { score: riskScore, classification: riskClassification, coveragePercent: riskCoverage, reliable: riskReliable },
-    updatedAt
-  };
-}
 
 // Market breadth is sourced from a dedicated all-symbol Binance ticker
 // snapshot, not from progressively refreshed technical-analysis signal rows.
