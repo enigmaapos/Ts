@@ -3801,6 +3801,23 @@ useEffect(() => {
   previousTimeframeSnapshotRef.current = timeframeMarketSnapshot;
 }, [timeframeMarketSnapshot, analysisScanCycle]);
 
+// Always render four timeframe cards immediately. Transition deltas are only
+// promoted after a complete scan cycle; before then, show the current available
+// breadth as a clearly labelled live baseline instead of an empty panel.
+const timeframeTransitionDisplayRows = useMemo(() => {
+  if (timeframeTransitions.length) return timeframeTransitions;
+  return ['15m', '2h', '4h', '1d'].map((timeframe) => ({
+    ...timeframeMarketSnapshot[timeframe],
+    previousClassification: '—',
+    change: timeframeMarketSnapshot[timeframe]?.availableCoins
+      ? 'COLLECTING FIRST COMPLETE SCAN'
+      : 'WAITING FOR TIMEFRAME DATA',
+    bullishDelta: null,
+    bearishDelta: null
+  }));
+}, [timeframeTransitions, timeframeMarketSnapshot]);
+
+
 // Dashboard counts intentionally use the complete analyzed signal set,
 // independently of the table filters and pagination.
 const foundationCounts = useMemo(() => signals.reduce((counts: any, signal: any) => {
@@ -6420,6 +6437,35 @@ latestRSI,
       </div>
     </div>
 
+    {/* Multi-timeframe market transition view — reuses existing 15M, 2H, 4H and 1D signal fields. */}
+<div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
+  <div className="flex items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
+    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">15M / 2H / 4H / 1D · {timeframeTransitions.length ? 'CYCLE COMPARISON' : 'LIVE BASELINE'}</span>
+  </div>
+  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. 15M is the early-warning layer; 2H tests whether the move is spreading; 4H provides structural context; 1D shows the broader regime. Breadth uses analyzed coins with a valid trend on each timeframe.</div>
+  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+    {timeframeTransitionDisplayRows.map((item) => (
+      <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
+        <div className="flex justify-between items-center mb-2">
+          <span className="text-white font-bold text-sm">{item.timeframe.toUpperCase()}</span>
+          <span className={`text-[10px] font-semibold ${item.classification === 'BULLISH' ? 'text-green-400' : item.classification === 'BEARISH' ? 'text-red-400' : 'text-yellow-300'}`}>{item.classification}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div><div className="text-gray-400">Bullish breadth</div><div className="text-green-400 font-semibold">{item.bullishPercent === null ? '—' : `${item.bullishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Bearish breadth</div><div className="text-red-400 font-semibold">{item.bearishPercent === null ? '—' : `${item.bearishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Coins counted</div><div className="text-white">{item.availableCoins}</div></div>
+          <div><div className="text-gray-400">RSI momentum</div><div className="text-white">{item.rsiStrength}</div></div>
+        </div>
+        <div className={`text-[11px] font-semibold mt-3 ${item.change.includes('BEARISH') ? 'text-red-300' : item.change.includes('BULLISH') ? 'text-green-300' : 'text-gray-300'}`}>{item.change}</div>
+        <div className="text-[10px] text-gray-500 mt-1">Previous: {item.previousClassification}</div>
+      </div>
+    ))}
+  </div>
+  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
+</div>
+
+
     {/* 🟢 COMPLETE ACTIVE BINANCE FUTURES UNIVERSE
         This list is independent of the scanner batches. It guarantees that
         every currently TRADING USDT perpetual returned by Binance exchangeInfo
@@ -7493,34 +7539,6 @@ latestRSI,
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish change</div><div className={`font-semibold ${marketTransition.bearishDelta === null ? 'text-gray-400' : marketTransition.bearishDelta >= 0 ? 'text-red-400' : 'text-green-400'}`}>{marketTransition.bearishDelta === null ? '—' : `${marketTransition.bearishDelta > 0 ? '+' : ''}${marketTransition.bearishDelta.toFixed(1)} pp`}</div></div>
   </div>
   <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
-</div>
-
-{/* Multi-timeframe market transition view — reuses existing 15M, 2H, 4H and 1D signal fields. */}
-<div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
-  <div className="flex items-center justify-between gap-2 mb-2">
-    <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
-    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">15M / 2H / 4H / 1D</span>
-  </div>
-  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. 15M is the early-warning layer; 2H tests whether the move is spreading; 4H provides structural context; 1D shows the broader regime. Breadth uses analyzed coins with a valid trend on each timeframe.</div>
-  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
-    {timeframeTransitions.map((item) => (
-      <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
-        <div className="flex justify-between items-center mb-2">
-          <span className="text-white font-bold text-sm">{item.timeframe.toUpperCase()}</span>
-          <span className={`text-[10px] font-semibold ${item.classification === 'BULLISH' ? 'text-green-400' : item.classification === 'BEARISH' ? 'text-red-400' : 'text-yellow-300'}`}>{item.classification}</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <div><div className="text-gray-400">Bullish breadth</div><div className="text-green-400 font-semibold">{item.bullishPercent === null ? '—' : `${item.bullishPercent.toFixed(1)}%`}</div></div>
-          <div><div className="text-gray-400">Bearish breadth</div><div className="text-red-400 font-semibold">{item.bearishPercent === null ? '—' : `${item.bearishPercent.toFixed(1)}%`}</div></div>
-          <div><div className="text-gray-400">Coins counted</div><div className="text-white">{item.availableCoins}</div></div>
-          <div><div className="text-gray-400">RSI momentum</div><div className="text-white">{item.rsiStrength}</div></div>
-        </div>
-        <div className={`text-[11px] font-semibold mt-3 ${item.change.includes('BEARISH') ? 'text-red-300' : item.change.includes('BULLISH') ? 'text-green-300' : 'text-gray-300'}`}>{item.change}</div>
-        <div className="text-[10px] text-gray-500 mt-1">Previous: {item.previousClassification}</div>
-      </div>
-    ))}
-  </div>
-  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
 </div>
 
 {/* 🔸 Volume Color Summary */}
