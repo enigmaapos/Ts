@@ -6437,35 +6437,6 @@ latestRSI,
       </div>
     </div>
 
-    {/* Multi-timeframe market transition view — reuses existing 15M, 2H, 4H and 1D signal fields. */}
-<div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
-  <div className="flex items-center justify-between gap-2 mb-2">
-    <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
-    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">15M / 2H / 4H / 1D · {timeframeTransitions.length ? 'CYCLE COMPARISON' : 'LIVE BASELINE'}</span>
-  </div>
-  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. 15M is the early-warning layer; 2H tests whether the move is spreading; 4H provides structural context; 1D shows the broader regime. Breadth uses analyzed coins with a valid trend on each timeframe.</div>
-  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
-    {timeframeTransitionDisplayRows.map((item) => (
-      <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
-        <div className="flex justify-between items-center mb-2">
-          <span className="text-white font-bold text-sm">{item.timeframe.toUpperCase()}</span>
-          <span className={`text-[10px] font-semibold ${item.classification === 'BULLISH' ? 'text-green-400' : item.classification === 'BEARISH' ? 'text-red-400' : 'text-yellow-300'}`}>{item.classification}</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <div><div className="text-gray-400">Bullish breadth</div><div className="text-green-400 font-semibold">{item.bullishPercent === null ? '—' : `${item.bullishPercent.toFixed(1)}%`}</div></div>
-          <div><div className="text-gray-400">Bearish breadth</div><div className="text-red-400 font-semibold">{item.bearishPercent === null ? '—' : `${item.bearishPercent.toFixed(1)}%`}</div></div>
-          <div><div className="text-gray-400">Coins counted</div><div className="text-white">{item.availableCoins}</div></div>
-          <div><div className="text-gray-400">RSI momentum</div><div className="text-white">{item.rsiStrength}</div></div>
-        </div>
-        <div className={`text-[11px] font-semibold mt-3 ${item.change.includes('BEARISH') ? 'text-red-300' : item.change.includes('BULLISH') ? 'text-green-300' : 'text-gray-300'}`}>{item.change}</div>
-        <div className="text-[10px] text-gray-500 mt-1">Previous: {item.previousClassification}</div>
-      </div>
-    ))}
-  </div>
-  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
-</div>
-
-
     {/* 🟢 COMPLETE ACTIVE BINANCE FUTURES UNIVERSE
         This list is independent of the scanner batches. It guarantees that
         every currently TRADING USDT perpetual returned by Binance exchangeInfo
@@ -7293,36 +7264,17 @@ latestRSI,
     </div>
 </div>
 		
-    {/* Category distribution is calculated from the unfiltered analyzed universe. */}
-    <div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
-      <div className="text-violet-300 text-sm font-semibold mb-2">🧩 Market Category Distribution</div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
-        {MARKET_CATEGORY_OPTIONS.map((category) => {
-          const count = marketCategoryCounts.get(category) ?? 0;
-          const strength = marketCategoryStrength.find((item) => item.category === category);
-          return (
-            <button
-              key={category}
-              type="button"
-              onClick={() => { setMarketCategoryFilter(category); setTablePage(0); }}
-              className={`rounded p-2 text-left border ${marketCategoryFilter === category ? 'border-violet-400 bg-violet-900/50' : 'border-gray-700 bg-gray-800 hover:bg-gray-700'}`}
-              aria-pressed={marketCategoryFilter === category}
-              title={`Filter scanner to ${category}`}
-            >
-              <div className="text-[10px] text-gray-400 leading-tight">{category}</div>
-              <div className="text-lg font-bold text-white tabular-nums">{count}</div>
-              <div className={`text-[10px] font-semibold tabular-nums ${strength?.weightedChange24h === null || strength?.weightedChange24h === undefined ? 'text-gray-500' : strength.weightedChange24h >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                {strength?.weightedChange24h === null || strength?.weightedChange24h === undefined
-                  ? 'Strength: —'
-                  : `${strength.weightedChange24h > 0 ? '+' : ''}${strength.weightedChange24h.toFixed(2)}%`}
-              </div>
-            </button>
-          );
-        })}
-      </div>
-      <div className="text-[10px] text-gray-500 mt-2">Counts use all analyzed symbols, not the currently filtered table. Strength is square-root quote-volume-weighted 24H return from the shared ticker snapshot and is shown only with at least 80% coverage and two constituents. Primary categories are mutually exclusive; mapping is curated and may need updates for new listings.</div>
-    </div>
 
+{/* 💰 Funding Rate Summary */}
+<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="text-white text-sm mb-2 font-semibold">💰 Funding Rate Summary</div>
+  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+    <span className="text-green-400 font-semibold">🟢 Positive: {summaryCounts.positiveFundingCount}</span>
+    <span className="text-red-400 font-semibold">🔴 Negative: {summaryCounts.negativeFundingCount}</span>
+    <span className="text-gray-300 font-semibold">⚪ Neutral: {summaryCounts.neutralFundingCount}</span>
+  </div>
+  <div className="text-[10px] text-gray-500 mt-1">Counts cover all active USDT perpetuals from the latest successful Binance funding snapshot.</div>
+</div>
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -7338,62 +7290,86 @@ latestRSI,
       </div>
     </div>
 
-    {/* 🔹 24h Price Change Summary */}
-    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
-      <div className="flex items-center gap-4 text-sm">
-        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
-        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
-      </div>
-	</div>
-
-{/* Crypto Market Index — market-level performance dashboard, independent of coin signals. */}
-<div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
-  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-    <div className="text-white text-sm font-semibold">🌐 Crypto Market Index (CMI)</div>
-    <span className="text-[10px] text-gray-500">Binance USDT perpetuals · liquidity-weighted 24H returns · refreshes with shared ticker snapshot · {cryptoMarketIndex.updatedAt === null ? 'waiting for snapshot' : `updated ${new Date(cryptoMarketIndex.updatedAt).toLocaleTimeString()}`}</span>
+{/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
+<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="text-white text-sm mb-2 font-semibold">📊 Overall Market Sentiment Index (MSI)</div>
+  <div className={`text-sm font-bold mb-2 ${overallMarketMSI.classification.includes('BULLISH') ? 'text-green-400' : overallMarketMSI.classification.includes('BEARISH') ? 'text-red-400' : 'text-yellow-300'}`}>
+    {overallMarketMSI.classification === 'INSUFFICIENT DATA' ? 'INSUFFICIENT SENTIMENT DATA' : `${overallMarketMSI.classification} MARKET SENTIMENT`}
   </div>
-  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-    {([
-      ['TOTAL', cryptoMarketIndex.total, 'Overall active USDT perpetual market'],
-      ['BTC', cryptoMarketIndex.btc, 'Bitcoin'],
-      ['ALT', cryptoMarketIndex.alt, 'All active contracts excluding BTC'],
-      ['DeFi', cryptoMarketIndex.defi, 'Curated DeFi contract basket'],
-      ['MEME', cryptoMarketIndex.meme, 'Curated meme-token contract basket']
-    ] as const).map(([label, metric, description]) => (
-      <div key={label} className="rounded bg-gray-800 p-2 min-w-0">
-        <div className="flex items-center justify-between gap-1">
-          <div className="text-gray-300 font-semibold">{label} Index</div>
-          <div className={`font-bold tabular-nums ${(metric.score ?? 0) > 0 ? 'text-green-400' : (metric.score ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>
-            {metric.score === null ? '—' : `${metric.score > 0 ? '+' : ''}${metric.score.toFixed(1)}`}
-          </div>
+  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish points</div><div className="text-lg font-bold text-green-400 tabular-nums">{overallMarketMSI.bullishVotes.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish points</div><div className="text-lg font-bold text-red-400 tabular-nums">{overallMarketMSI.bearishVotes.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Neutral votes</div><div className="text-lg font-bold text-yellow-300 tabular-nums">{overallMarketMSI.neutralVotes.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Analyzed coins</div><div className="text-lg font-bold text-white tabular-nums">{signals.length.toLocaleString()}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Eligible coins</div><div className="text-lg font-bold text-white tabular-nums">{overallMarketMSI.eligibleCoins.toLocaleString()}</div></div>
+  </div>
+  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+    <span className="text-green-400 font-semibold">{overallMarketMSI.bullishPercent === null ? '—' : `${overallMarketMSI.bullishPercent.toFixed(1)}%`} Bullish</span>
+    <span className="text-red-400 font-semibold">{overallMarketMSI.bearishPercent === null ? '—' : `${overallMarketMSI.bearishPercent.toFixed(1)}%`} Bearish</span>
+    <span className="text-gray-500">{overallMarketMSI.availableCategories.toLocaleString()} available category votes</span>
+  </div>
+  <div className="mt-2 h-2 rounded-full overflow-hidden bg-gray-700 flex" aria-label="Overall bullish and bearish sentiment ratio">
+    {overallMarketMSI.bullishPercent !== null && <div className="bg-green-500 h-full" style={{ width: `${overallMarketMSI.bullishPercent}%` }} />}
+    {overallMarketMSI.bearishPercent !== null && <div className="bg-red-500 h-full" style={{ width: `${overallMarketMSI.bearishPercent}%` }} />}
+  </div>
+  <div className="text-[10px] text-gray-500 mt-2">11 existing-data technical categories; rolling 24H price direction is excluded here and handled separately by market breadth. Neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
+  <div className="text-[10px] text-gray-400 mt-1">Strong labels require ≥8 available categories, ≥60% of all available categories in one direction, and ≥75% directional agreement. Regular labels require ≥45% of all available categories and ≥60% directional agreement.</div>
+</div>
+
+
+{/* 🧭 Overall Market Bias Transition — uses successive existing MSI snapshots only. */}
+<div className={`border rounded-lg p-3 shadow-sm ${marketTransition.isWarning ? 'border-amber-600 bg-gray-900' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'border-red-700 bg-gray-900' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'border-green-700 bg-gray-900' : 'border-gray-700 bg-gray-900'}`}>
+  <div className="flex items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🧭 MARKET BIAS TRANSITION</div>
+    <span className={`text-[10px] font-bold px-2 py-1 rounded ${marketTransition.isWarning ? 'bg-amber-900 text-amber-200' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'bg-red-900 text-red-200' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'bg-green-900 text-green-200' : 'bg-gray-800 text-gray-300'}`}>
+      {marketTransition.consecutiveUpdates > 0 ? `${marketTransition.consecutiveUpdates} UPDATE${marketTransition.consecutiveUpdates === 1 ? '' : 'S'}` : 'MONITORING'}
+    </span>
+  </div>
+  <div className={`text-sm font-bold mb-1 ${marketTransition.label.includes('BEARISH') ? 'text-red-400' : marketTransition.label.includes('BULLISH') ? 'text-green-400' : 'text-yellow-300'}`}>
+    {marketTransition.label}
+  </div>
+  <div className="text-xs text-gray-300">{marketTransition.detail}</div>
+  <div className="text-xs text-cyan-300 mt-1">
+    Transition duration: <span className="font-semibold tabular-nums">{marketTransition.elapsedMs > 0 ? formatTransitionElapsed(marketTransition.elapsedMs) : '—'}</span>
+    <span className="text-gray-500"> · measured from the first consecutive matching transition snapshot</span>
+  </div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Previous bias</div><div className="text-white font-semibold">{marketTransition.previousClassification}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Current bias</div><div className="text-white font-semibold">{marketTransition.currentClassification}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish change</div><div className={`font-semibold ${marketTransition.bullishDelta === null ? 'text-gray-400' : marketTransition.bullishDelta >= 0 ? 'text-green-400' : 'text-red-400'}`}>{marketTransition.bullishDelta === null ? '—' : `${marketTransition.bullishDelta > 0 ? '+' : ''}${marketTransition.bullishDelta.toFixed(1)} pp`}</div></div>
+    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish change</div><div className={`font-semibold ${marketTransition.bearishDelta === null ? 'text-gray-400' : marketTransition.bearishDelta >= 0 ? 'text-red-400' : 'text-green-400'}`}>{marketTransition.bearishDelta === null ? '—' : `${marketTransition.bearishDelta > 0 ? '+' : ''}${marketTransition.bearishDelta.toFixed(1)} pp`}</div></div>
+  </div>
+  <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
+</div>
+
+    {/* Multi-timeframe market transition view — reuses existing 15M, 2H, 4H and 1D signal fields. */}
+<div className="border border-indigo-700 rounded-lg p-3 bg-gray-900 shadow-sm mt-3">
+  <div className="flex items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🧭 MULTI-TIMEFRAME MARKET TRANSITION</div>
+    <span className="text-[10px] text-indigo-200 bg-indigo-950 px-2 py-1 rounded">15M / 2H / 4H / 1D · {timeframeTransitions.length ? 'CYCLE COMPARISON' : 'LIVE BASELINE'}</span>
+  </div>
+  <div className="text-[10px] text-gray-400 mb-3">Shows which existing timeframe is shifting first. 15M is the early-warning layer; 2H tests whether the move is spreading; 4H provides structural context; 1D shows the broader regime. Breadth uses analyzed coins with a valid trend on each timeframe.</div>
+  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+    {timeframeTransitionDisplayRows.map((item) => (
+      <div key={item.timeframe} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
+        <div className="flex justify-between items-center mb-2">
+          <span className="text-white font-bold text-sm">{item.timeframe.toUpperCase()}</span>
+          <span className={`text-[10px] font-semibold ${item.classification === 'BULLISH' ? 'text-green-400' : item.classification === 'BEARISH' ? 'text-red-400' : 'text-yellow-300'}`}>{item.classification}</span>
         </div>
-        <div className="text-[10px] text-gray-500 mt-1">{description}</div>
-        <div className="text-[10px] text-gray-400 mt-2">{metric.classification}</div>
-        <div className="text-[10px] text-gray-500 mt-1">
-          24H weighted change: {metric.weightedChange24h === null ? '—' : `${metric.weightedChange24h > 0 ? '+' : ''}${metric.weightedChange24h.toFixed(2)}%`}
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div><div className="text-gray-400">Bullish breadth</div><div className="text-green-400 font-semibold">{item.bullishPercent === null ? '—' : `${item.bullishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Bearish breadth</div><div className="text-red-400 font-semibold">{item.bearishPercent === null ? '—' : `${item.bearishPercent.toFixed(1)}%`}</div></div>
+          <div><div className="text-gray-400">Coins counted</div><div className="text-white">{item.availableCoins}</div></div>
+          <div><div className="text-gray-400">RSI momentum</div><div className="text-white">{item.rsiStrength}</div></div>
         </div>
-        <div className="text-[10px] text-gray-500">
-          Coverage: {metric.coveragePercent === null ? '—' : `${metric.coveragePercent.toFixed(1)}%`} · {metric.constituents}/{metric.expected} active contracts
-        </div>
+        <div className={`text-[11px] font-semibold mt-3 ${item.change.includes('BEARISH') ? 'text-red-300' : item.change.includes('BULLISH') ? 'text-green-300' : 'text-gray-300'}`}>{item.change}</div>
+        <div className="text-[10px] text-gray-500 mt-1">Previous: {item.previousClassification}</div>
       </div>
     ))}
-    <div className="rounded bg-gray-800 p-2 min-w-0">
-      <div className="flex items-center justify-between gap-1">
-        <div className="text-gray-300 font-semibold">Market Risk</div>
-        <div className={`font-bold tabular-nums ${(cryptoMarketIndex.risk.score ?? 0) >= 45 ? 'text-red-400' : 'text-amber-300'}`}>
-          {cryptoMarketIndex.risk.score === null ? '—' : `${cryptoMarketIndex.risk.score.toFixed(1)}/100`}
-        </div>
-      </div>
-      <div className="text-[10px] text-gray-500 mt-1">Downside pressure + average absolute 24H move; stress proxy, not implied volatility</div>
-      <div className="text-[10px] text-gray-400 mt-2">{cryptoMarketIndex.risk.classification}</div>
-      <div className="text-[10px] text-gray-500 mt-1">Coverage: {cryptoMarketIndex.risk.coveragePercent === null ? '—' : `${cryptoMarketIndex.risk.coveragePercent.toFixed(1)}%`}</div>
-    </div>
   </div>
-  <div className="text-[10px] text-gray-500 mt-3">
-    Index score: −100 to +100, derived from square-root quote-volume-weighted 24H returns. DeFi/MEME use transparent curated baskets. CMI provides market context only; it does not alter individual BUY/SELL signals or existing filters.
-  </div>
+  <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
 </div>
+
 
 {/* 24H Market Breadth — independent market-wide distribution using existing ticker data. */}
 <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
@@ -7489,57 +7465,92 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-1">{marketBreadth.isReliable ? 'Reliable breadth sample: eligible for the 20% MSI blend.' : 'Partial sample: breadth is displayed provisionally but excluded from the MSI blend until at least 80% universe coverage is reached.'} Overall MSI uses 80% coin-level MSI + 20% reliable market breadth. Extreme funding-rate positioning remains a separate input.</div>
 </div>
 
-{/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
-<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-  <div className="text-white text-sm mb-2 font-semibold">📊 Overall Market Sentiment Index (MSI)</div>
-  <div className={`text-sm font-bold mb-2 ${overallMarketMSI.classification.includes('BULLISH') ? 'text-green-400' : overallMarketMSI.classification.includes('BEARISH') ? 'text-red-400' : 'text-yellow-300'}`}>
-    {overallMarketMSI.classification === 'INSUFFICIENT DATA' ? 'INSUFFICIENT SENTIMENT DATA' : `${overallMarketMSI.classification} MARKET SENTIMENT`}
+{/* Crypto Market Index — market-level performance dashboard, independent of coin signals. */}
+<div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div className="text-white text-sm font-semibold">🌐 Crypto Market Index (CMI)</div>
+    <span className="text-[10px] text-gray-500">Binance USDT perpetuals · liquidity-weighted 24H returns · refreshes with shared ticker snapshot · {cryptoMarketIndex.updatedAt === null ? 'waiting for snapshot' : `updated ${new Date(cryptoMarketIndex.updatedAt).toLocaleTimeString()}`}</span>
   </div>
-  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish points</div><div className="text-lg font-bold text-green-400 tabular-nums">{overallMarketMSI.bullishVotes.toLocaleString()}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish points</div><div className="text-lg font-bold text-red-400 tabular-nums">{overallMarketMSI.bearishVotes.toLocaleString()}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Neutral votes</div><div className="text-lg font-bold text-yellow-300 tabular-nums">{overallMarketMSI.neutralVotes.toLocaleString()}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Analyzed coins</div><div className="text-lg font-bold text-white tabular-nums">{signals.length.toLocaleString()}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Eligible coins</div><div className="text-lg font-bold text-white tabular-nums">{overallMarketMSI.eligibleCoins.toLocaleString()}</div></div>
+  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+    {([
+      ['TOTAL', cryptoMarketIndex.total, 'Overall active USDT perpetual market'],
+      ['BTC', cryptoMarketIndex.btc, 'Bitcoin'],
+      ['ALT', cryptoMarketIndex.alt, 'All active contracts excluding BTC'],
+      ['DeFi', cryptoMarketIndex.defi, 'Curated DeFi contract basket'],
+      ['MEME', cryptoMarketIndex.meme, 'Curated meme-token contract basket']
+    ] as const).map(([label, metric, description]) => (
+      <div key={label} className="rounded bg-gray-800 p-2 min-w-0">
+        <div className="flex items-center justify-between gap-1">
+          <div className="text-gray-300 font-semibold">{label} Index</div>
+          <div className={`font-bold tabular-nums ${(metric.score ?? 0) > 0 ? 'text-green-400' : (metric.score ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+            {metric.score === null ? '—' : `${metric.score > 0 ? '+' : ''}${metric.score.toFixed(1)}`}
+          </div>
+        </div>
+        <div className="text-[10px] text-gray-500 mt-1">{description}</div>
+        <div className="text-[10px] text-gray-400 mt-2">{metric.classification}</div>
+        <div className="text-[10px] text-gray-500 mt-1">
+          24H weighted change: {metric.weightedChange24h === null ? '—' : `${metric.weightedChange24h > 0 ? '+' : ''}${metric.weightedChange24h.toFixed(2)}%`}
+        </div>
+        <div className="text-[10px] text-gray-500">
+          Coverage: {metric.coveragePercent === null ? '—' : `${metric.coveragePercent.toFixed(1)}%`} · {metric.constituents}/{metric.expected} active contracts
+        </div>
+      </div>
+    ))}
+    <div className="rounded bg-gray-800 p-2 min-w-0">
+      <div className="flex items-center justify-between gap-1">
+        <div className="text-gray-300 font-semibold">Market Risk</div>
+        <div className={`font-bold tabular-nums ${(cryptoMarketIndex.risk.score ?? 0) >= 45 ? 'text-red-400' : 'text-amber-300'}`}>
+          {cryptoMarketIndex.risk.score === null ? '—' : `${cryptoMarketIndex.risk.score.toFixed(1)}/100`}
+        </div>
+      </div>
+      <div className="text-[10px] text-gray-500 mt-1">Downside pressure + average absolute 24H move; stress proxy, not implied volatility</div>
+      <div className="text-[10px] text-gray-400 mt-2">{cryptoMarketIndex.risk.classification}</div>
+      <div className="text-[10px] text-gray-500 mt-1">Coverage: {cryptoMarketIndex.risk.coveragePercent === null ? '—' : `${cryptoMarketIndex.risk.coveragePercent.toFixed(1)}%`}</div>
+    </div>
   </div>
-  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-    <span className="text-green-400 font-semibold">{overallMarketMSI.bullishPercent === null ? '—' : `${overallMarketMSI.bullishPercent.toFixed(1)}%`} Bullish</span>
-    <span className="text-red-400 font-semibold">{overallMarketMSI.bearishPercent === null ? '—' : `${overallMarketMSI.bearishPercent.toFixed(1)}%`} Bearish</span>
-    <span className="text-gray-500">{overallMarketMSI.availableCategories.toLocaleString()} available category votes</span>
+  <div className="text-[10px] text-gray-500 mt-3">
+    Index score: −100 to +100, derived from square-root quote-volume-weighted 24H returns. DeFi/MEME use transparent curated baskets. CMI provides market context only; it does not alter individual BUY/SELL signals or existing filters.
   </div>
-  <div className="mt-2 h-2 rounded-full overflow-hidden bg-gray-700 flex" aria-label="Overall bullish and bearish sentiment ratio">
-    {overallMarketMSI.bullishPercent !== null && <div className="bg-green-500 h-full" style={{ width: `${overallMarketMSI.bullishPercent}%` }} />}
-    {overallMarketMSI.bearishPercent !== null && <div className="bg-red-500 h-full" style={{ width: `${overallMarketMSI.bearishPercent}%` }} />}
-  </div>
-  <div className="text-[10px] text-gray-500 mt-2">11 existing-data technical categories; rolling 24H price direction is excluded here and handled separately by market breadth. Neutral votes remain in the percentage denominator. Coins need at least 6 available categories and 3 directional votes to receive a directional classification. Overall sentiment gives each eligible coin equal influence.</div>
-  <div className="text-[10px] text-gray-400 mt-1">Strong labels require ≥8 available categories, ≥60% of all available categories in one direction, and ≥75% directional agreement. Regular labels require ≥45% of all available categories and ≥60% directional agreement.</div>
 </div>
 
+    {/* Category distribution is calculated from the unfiltered analyzed universe. */}
+    <div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-violet-300 text-sm font-semibold mb-2">🧩 Market Category Distribution</div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+        {MARKET_CATEGORY_OPTIONS.map((category) => {
+          const count = marketCategoryCounts.get(category) ?? 0;
+          const strength = marketCategoryStrength.find((item) => item.category === category);
+          return (
+            <button
+              key={category}
+              type="button"
+              onClick={() => { setMarketCategoryFilter(category); setTablePage(0); }}
+              className={`rounded p-2 text-left border ${marketCategoryFilter === category ? 'border-violet-400 bg-violet-900/50' : 'border-gray-700 bg-gray-800 hover:bg-gray-700'}`}
+              aria-pressed={marketCategoryFilter === category}
+              title={`Filter scanner to ${category}`}
+            >
+              <div className="text-[10px] text-gray-400 leading-tight">{category}</div>
+              <div className="text-lg font-bold text-white tabular-nums">{count}</div>
+              <div className={`text-[10px] font-semibold tabular-nums ${strength?.weightedChange24h === null || strength?.weightedChange24h === undefined ? 'text-gray-500' : strength.weightedChange24h >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {strength?.weightedChange24h === null || strength?.weightedChange24h === undefined
+                  ? 'Strength: —'
+                  : `${strength.weightedChange24h > 0 ? '+' : ''}${strength.weightedChange24h.toFixed(2)}%`}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="text-[10px] text-gray-500 mt-2">Counts use all analyzed symbols, not the currently filtered table. Strength is square-root quote-volume-weighted 24H return from the shared ticker snapshot and is shown only with at least 80% coverage and two constituents. Primary categories are mutually exclusive; mapping is curated and may need updates for new listings.</div>
+    </div>
 
-{/* 🧭 Overall Market Bias Transition — uses successive existing MSI snapshots only. */}
-<div className={`border rounded-lg p-3 shadow-sm ${marketTransition.isWarning ? 'border-amber-600 bg-gray-900' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'border-red-700 bg-gray-900' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'border-green-700 bg-gray-900' : 'border-gray-700 bg-gray-900'}`}>
-  <div className="flex items-center justify-between gap-2 mb-2">
-    <div className="text-white text-sm font-semibold">🧭 MARKET BIAS TRANSITION</div>
-    <span className={`text-[10px] font-bold px-2 py-1 rounded ${marketTransition.isWarning ? 'bg-amber-900 text-amber-200' : marketTransition.label.includes('BEARISH CONFIRMED') ? 'bg-red-900 text-red-200' : marketTransition.label.includes('BULLISH CONFIRMED') ? 'bg-green-900 text-green-200' : 'bg-gray-800 text-gray-300'}`}>
-      {marketTransition.consecutiveUpdates > 0 ? `${marketTransition.consecutiveUpdates} UPDATE${marketTransition.consecutiveUpdates === 1 ? '' : 'S'}` : 'MONITORING'}
-    </span>
-  </div>
-  <div className={`text-sm font-bold mb-1 ${marketTransition.label.includes('BEARISH') ? 'text-red-400' : marketTransition.label.includes('BULLISH') ? 'text-green-400' : 'text-yellow-300'}`}>
-    {marketTransition.label}
-  </div>
-  <div className="text-xs text-gray-300">{marketTransition.detail}</div>
-  <div className="text-xs text-cyan-300 mt-1">
-    Transition duration: <span className="font-semibold tabular-nums">{marketTransition.elapsedMs > 0 ? formatTransitionElapsed(marketTransition.elapsedMs) : '—'}</span>
-    <span className="text-gray-500"> · measured from the first consecutive matching transition snapshot</span>
-  </div>
-  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Previous bias</div><div className="text-white font-semibold">{marketTransition.previousClassification}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Current bias</div><div className="text-white font-semibold">{marketTransition.currentClassification}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bullish change</div><div className={`font-semibold ${marketTransition.bullishDelta === null ? 'text-gray-400' : marketTransition.bullishDelta >= 0 ? 'text-green-400' : 'text-red-400'}`}>{marketTransition.bullishDelta === null ? '—' : `${marketTransition.bullishDelta > 0 ? '+' : ''}${marketTransition.bullishDelta.toFixed(1)} pp`}</div></div>
-    <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Bearish change</div><div className={`font-semibold ${marketTransition.bearishDelta === null ? 'text-gray-400' : marketTransition.bearishDelta >= 0 ? 'text-red-400' : 'text-green-400'}`}>{marketTransition.bearishDelta === null ? '—' : `${marketTransition.bearishDelta > 0 ? '+' : ''}${marketTransition.bearishDelta.toFixed(1)} pp`}</div></div>
-  </div>
-  <div className="text-[10px] text-gray-500 mt-2">Transition warning uses a ≥3 percentage-point change between scanner snapshots. One update = early warning; two = developing; three or more = persisting. Official Bullish/Bearish confirmation still comes from MSI classification. This panel never overrides individual coin bias.</div>
-</div>
+    {/* 🔹 24h Price Change Summary */}
+    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
+      <div className="flex items-center gap-4 text-sm">
+        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
+        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
+      </div>
+	</div>
 
 {/* 🔸 Volume Color Summary */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
@@ -7550,16 +7561,7 @@ latestRSI,
   </div>
 </div>
 
-{/* 💰 Funding Rate Summary */}
-<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-  <div className="text-white text-sm mb-2 font-semibold">💰 Funding Rate Summary</div>
-  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-    <span className="text-green-400 font-semibold">🟢 Positive: {summaryCounts.positiveFundingCount}</span>
-    <span className="text-red-400 font-semibold">🔴 Negative: {summaryCounts.negativeFundingCount}</span>
-    <span className="text-gray-300 font-semibold">⚪ Neutral: {summaryCounts.neutralFundingCount}</span>
-  </div>
-  <div className="text-[10px] text-gray-500 mt-1">Counts cover all active USDT perpetuals from the latest successful Binance funding snapshot.</div>
-</div>
+
   </div>
 </div>
 </div>
