@@ -2365,6 +2365,40 @@ const coinMsiBySymbol: Map<string, MSIResult> = useMemo(() => {
   return bySymbol;
 }, [signals, fundingRates]);
 
+type MarketCategory =
+  | 'Bitcoin' | 'DeFi' | 'Meme' | 'Layer 1' | 'Layer 2'
+  | 'AI' | 'Gaming / Metaverse' | 'RWA' | 'Infrastructure / Oracle'
+  | 'Exchange / Launchpad' | 'Other / Unclassified';
+
+const MARKET_CATEGORY_OPTIONS: MarketCategory[] = [
+  'Bitcoin', 'DeFi', 'Meme', 'Layer 1', 'Layer 2', 'AI',
+  'Gaming / Metaverse', 'RWA', 'Infrastructure / Oracle',
+  'Exchange / Launchpad', 'Other / Unclassified'
+];
+
+// Explicit primary-category mapping: unknown symbols stay unclassified.
+// This mapping is intentionally local and requires maintenance as listings change.
+const MARKET_CATEGORY_BY_BASE: Record<string, MarketCategory> = {};
+const assignMarketCategory = (category: MarketCategory, bases: string[]) => {
+  for (const base of bases) MARKET_CATEGORY_BY_BASE[base] = category;
+};
+assignMarketCategory('Bitcoin', ['BTC']);
+assignMarketCategory('DeFi', ['AAVE','UNI','LINK','MKR','SKY','COMP','CRV','SNX','SUSHI','1INCH','LDO','PENDLE','RUNE','DYDX','GMX','CAKE','JUP','RAY','ENA','EIGEN','JTO','ETHFI','LQTY','AERO','CVX','BAL','YFI','SFP','PERP','DODO','KNC','FXS','SPELL','LRC']);
+assignMarketCategory('Meme', ['DOGE','SHIB','PEPE','FLOKI','BONK','WIF','BOME','1000SATS','ORDI','MEME','NEIRO','TURBO','POPCAT','PONKE','BRETT','MEW','GOAT','PNUT','ACT','1000CHEEMS','1000BONK','1000PEPE','MOG','WHY','MYRO','CATI','TOSHI']);
+assignMarketCategory('Layer 1', ['ETH','SOL','BNB','ADA','AVAX','DOT','ATOM','NEAR','APT','SUI','SEI','TON','TRX','XRP','LTC','BCH','ETC','FIL','ICP','KAS','ALGO','VET','FTM','S','INJ','TIA','EGLD','XLM','HBAR','XTZ','EOS','NEO','IOTA','ZIL','FLOW','MINA','ROSE','CFX','KAVA','CORE','ZEC','DASH']);
+assignMarketCategory('Layer 2', ['ARB','OP','MATIC','POL','STRK','METIS','MANTA','IMX','ZK','ZKSYNC','BLAST','MNT','SKL','CELR','BOBA','LPT']);
+assignMarketCategory('AI', ['FET','AGIX','OCEAN','TAO','RENDER','RNDR','WLD','ARKM','AI','PHB','NMR','GRT','IO','ATH','AIXBT','VIRTUAL']);
+assignMarketCategory('Gaming / Metaverse', ['AXS','SAND','MANA','GALA','ENJ','ILV','MAGIC','YGG','RONIN','PIXEL','PORTAL','SUPER','ALICE','APE','GMT','BEAMX','BIGTIME','NOT']);
+assignMarketCategory('RWA', ['ONDO','OM','POLYX','CFG','TRU','CHEX','GFI','CPOOL','MPL','RSR','XAUT','PAXG']);
+assignMarketCategory('Infrastructure / Oracle', ['API3','BAND','TRB','W','WORMHOLE','AR','STORJ','ANKR','ENS','POKT']);
+assignMarketCategory('Exchange / Launchpad', ['OKB','LEO','KCS','GT','BGB','MX','HOOK','ID','LAUNCHCOIN','TST']);
+const getMarketCategory = (symbol: string): MarketCategory => {
+  const normalized = String(symbol ?? '').toUpperCase();
+  const base = normalized.endsWith('USDT') ? normalized.slice(0, -4) : normalized;
+  return MARKET_CATEGORY_BY_BASE[base] ?? 'Other / Unclassified';
+};
+
+
 const filteredSignals = useMemo(() => signals.filter((s) => {
   const symbol = s.symbol?.toLowerCase() || '';
   const matchesSearch = !searchTerm || symbol.includes(searchTerm);
@@ -3096,39 +3130,6 @@ function incorporateMarketBreadth(msi: MSIResult, breadth: MarketBreadth): MSIRe
   return { ...msi, bullishPercent, bearishPercent, directionalAgreement, score: bullishPercent, classification };
 }
 
-
-type MarketCategory =
-  | 'Bitcoin' | 'DeFi' | 'Meme' | 'Layer 1' | 'Layer 2'
-  | 'AI' | 'Gaming / Metaverse' | 'RWA' | 'Infrastructure / Oracle'
-  | 'Exchange / Launchpad' | 'Other / Unclassified';
-
-const MARKET_CATEGORY_OPTIONS: MarketCategory[] = [
-  'Bitcoin', 'DeFi', 'Meme', 'Layer 1', 'Layer 2', 'AI',
-  'Gaming / Metaverse', 'RWA', 'Infrastructure / Oracle',
-  'Exchange / Launchpad', 'Other / Unclassified'
-];
-
-// Explicit primary-category mapping: unknown symbols stay unclassified.
-// This mapping is intentionally local and requires maintenance as listings change.
-const MARKET_CATEGORY_BY_BASE: Record<string, MarketCategory> = {};
-const assignMarketCategory = (category: MarketCategory, bases: string[]) => {
-  for (const base of bases) MARKET_CATEGORY_BY_BASE[base] = category;
-};
-assignMarketCategory('Bitcoin', ['BTC']);
-assignMarketCategory('DeFi', ['AAVE','UNI','LINK','MKR','SKY','COMP','CRV','SNX','SUSHI','1INCH','LDO','PENDLE','RUNE','DYDX','GMX','CAKE','JUP','RAY','ENA','EIGEN','JTO','ETHFI','LQTY','AERO','CVX','BAL','YFI','SFP','PERP','DODO','KNC','FXS','SPELL','LRC']);
-assignMarketCategory('Meme', ['DOGE','SHIB','PEPE','FLOKI','BONK','WIF','BOME','1000SATS','ORDI','MEME','NEIRO','TURBO','POPCAT','PONKE','BRETT','MEW','GOAT','PNUT','ACT','1000CHEEMS','1000BONK','1000PEPE','MOG','WHY','MYRO','CATI','TOSHI']);
-assignMarketCategory('Layer 1', ['ETH','SOL','BNB','ADA','AVAX','DOT','ATOM','NEAR','APT','SUI','SEI','TON','TRX','XRP','LTC','BCH','ETC','FIL','ICP','KAS','ALGO','VET','FTM','S','INJ','TIA','EGLD','XLM','HBAR','XTZ','EOS','NEO','IOTA','ZIL','FLOW','MINA','ROSE','CFX','KAVA','CORE','ZEC','DASH']);
-assignMarketCategory('Layer 2', ['ARB','OP','MATIC','POL','STRK','METIS','MANTA','IMX','ZK','ZKSYNC','BLAST','MNT','SKL','CELR','BOBA','LPT']);
-assignMarketCategory('AI', ['FET','AGIX','OCEAN','TAO','RENDER','RNDR','WLD','ARKM','AI','PHB','NMR','GRT','IO','ATH','AIXBT','VIRTUAL']);
-assignMarketCategory('Gaming / Metaverse', ['AXS','SAND','MANA','GALA','ENJ','ILV','MAGIC','YGG','RONIN','PIXEL','PORTAL','SUPER','ALICE','APE','GMT','BEAMX','BIGTIME','NOT']);
-assignMarketCategory('RWA', ['ONDO','OM','POLYX','CFG','TRU','CHEX','GFI','CPOOL','MPL','RSR','XAUT','PAXG']);
-assignMarketCategory('Infrastructure / Oracle', ['API3','BAND','TRB','W','WORMHOLE','AR','STORJ','ANKR','ENS','POKT']);
-assignMarketCategory('Exchange / Launchpad', ['OKB','LEO','KCS','GT','BGB','MX','HOOK','ID','LAUNCHCOIN','TST']);
-const getMarketCategory = (symbol: string): MarketCategory => {
-  const normalized = String(symbol ?? '').toUpperCase();
-  const base = normalized.endsWith('USDT') ? normalized.slice(0, -4) : normalized;
-  return MARKET_CATEGORY_BY_BASE[base] ?? 'Other / Unclassified';
-};
 
 type MarketCategoryStrength = {
   category: MarketCategory;
