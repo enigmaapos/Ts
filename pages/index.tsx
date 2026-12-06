@@ -2347,6 +2347,11 @@ const [signals, setSignals] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [scannerStatus, setScannerStatus] = useState<'starting' | 'scanning' | 'waiting' | 'rate-limited' | 'error'> ('starting');
   const [scannerProgress, setScannerProgress] = useState({ completed: 0, total: 0 });
+  const [scannerCurrentSymbols, setScannerCurrentSymbols] = useState<string[]>([]);
+  const [lastScannerBatchAt, setLastScannerBatchAt] = useState<number | null>(null);
+  const [isRefreshingScanner, setIsRefreshingScanner] = useState(false);
+  const manualScannerRefreshRequestedRef = useRef(false);
+  const manualScannerRefreshInProgressRef = useRef(false);
   const [nextScanAt, setNextScanAt] = useState<number | null>(null);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const favoriteCounts = useMemo(() => {
@@ -3963,6 +3968,11 @@ const signalCounts = useMemo(() => {
     setLoading(false);
     setScannerStatus('starting');
     setScannerProgress({ completed: 0, total: 0 });
+    setScannerCurrentSymbols([]);
+    setLastScannerBatchAt(null);
+    setIsRefreshingScanner(false);
+    manualScannerRefreshRequestedRef.current = false;
+    manualScannerRefreshInProgressRef.current = false;
     setNextScanAt(null);
     setMarketBreadthTickerSnapshot([]);
     setMarketBreadthSnapshotUpdatedAt(null);
@@ -6314,6 +6324,7 @@ latestRSI,
   // candles while reusing the cached all-symbol ticker snapshot.
   for (let offset = 0; offset < batch.length && isMounted; offset += MAX_CONCURRENT) {
     const wave = batch.slice(offset, offset + MAX_CONCURRENT);
+    if (isMounted) setScannerCurrentSymbols(wave);
 
     const waveResults = await Promise.all(
       wave.map(async (symbol) => {
@@ -6360,8 +6371,14 @@ latestRSI,
 
   if (isMounted) {
     setScannerProgress({ completed: batchEndIndex, total: symbols.length });
+    setLastScannerBatchAt(Date.now());
+    setScannerCurrentSymbols([]);
     if (isFinalBatchOfFullCycle) {
       setAnalysisScanCycle(prev => prev + 1);
+      if (manualScannerRefreshInProgressRef.current) {
+        manualScannerRefreshInProgressRef.current = false;
+        setIsRefreshingScanner(false);
+      }
     }
   }
 };
@@ -6376,6 +6393,23 @@ latestRSI,
       await fetchBatch();
 
       if (!isMounted) break;
+
+      // A manual refresh is queued and applied only after the active batch
+      // finishes. This prevents overlapping scanner loops or duplicate Binance
+      // requests while still guaranteeing a fresh full-universe pass.
+      if (manualScannerRefreshRequestedRef.current) {
+        manualScannerRefreshRequestedRef.current = false;
+        manualScannerRefreshInProgressRef.current = true;
+        currentIndex = 0;
+        lastTickerRefreshAt = 0;
+        lastFundingRefreshAt = 0;
+        setScannerProgress({ completed: 0, total: symbols.length });
+        setScannerCurrentSymbols([]);
+        setNextScanAt(null);
+        setScannerStatus('scanning');
+        await fetchSymbols();
+        if (!isMounted) break;
+      }
 
       const usageRatio = lastUsedWeight1m / RATE_LIMIT_WEIGHT;
       const cycleDelay =
@@ -6404,6 +6438,14 @@ latestRSI,
     isMounted = false;
   };
 }, [timeframe]); // ✅ triggers on timeframe change
+
+  const handleMainScannerRefresh = () => {
+    if (isRefreshingScanner || manualScannerRefreshRequestedRef.current || manualScannerRefreshInProgressRef.current) return;
+    manualScannerRefreshRequestedRef.current = true;
+    setIsRefreshingScanner(true);
+    setScannerStatus('scanning');
+    setNextScanAt(null);
+  };
 
   const handleTimeframeSwitch = (tf: string) => {
     setTimeframe(tf);
@@ -6486,7 +6528,30 @@ latestRSI,
             Next batch: {new Date(nextScanAt).toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
           </span>
         )}
+        {lastScannerBatchAt !== null && (
+          <span className="text-gray-400">
+            Last batch: {new Date(lastScannerBatchAt).toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
+          </span>
+        )}
+        {scannerCurrentSymbols.length > 0 && (
+          <span className="text-cyan-300">Analyzing: {scannerCurrentSymbols.join(', ')}</span>
+        )}
+        <button
+          type="button"
+          onClick={handleMainScannerRefresh}
+          disabled={isRefreshingScanner || scannerStatus === 'starting' || activeFuturesSymbols.length === 0}
+          className="ml-auto px-3 py-1.5 rounded-md border border-green-700 bg-green-950 text-green-200 text-xs font-semibold hover:bg-green-900 disabled:opacity-50 disabled:cursor-not-allowed"
+          aria-label="Refresh main scanner across all active USDT perpetual symbols"
+          title="Queue a fresh full-market scan after the current batch finishes"
+        >
+          {isRefreshingScanner ? '↻ Full rescan queued/running…' : '↻ REFRESH MAIN SCANNER'}
+        </button>
       </div>
+      {isRefreshingScanner && (
+        <div className="mt-2 text-[10px] text-green-300" role="status">
+          Manual full-market rescan requested. The current batch will finish first; then the scanner restarts from the first active USDT perpetual.
+        </div>
+      )}
     </div>
 
     {/* 🟢 COMPLETE ACTIVE BINANCE FUTURES UNIVERSE
