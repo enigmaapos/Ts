@@ -7414,7 +7414,7 @@ latestRSI,
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="text-white text-sm font-semibold">Foundation Market Overview — {timeframe.toUpperCase()}</div>
+        <div className="text-white text-sm font-semibold">Foundation Market Overview — 15M</div>
         <span className="text-[10px] text-gray-500">All analyzed coins · independent of table filters</span>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -7426,7 +7426,7 @@ latestRSI,
       </div>
     </div>
 
-	  {/* 24H Market Breadth — independent market-wide distribution using existing ticker data. */}
+{/* 24H Market Breadth — independent market-wide distribution using existing ticker data. */}
 <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
     <div className="text-white text-sm font-semibold">📊 24H Market Breadth Distribution</div>
@@ -7536,6 +7536,7 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-1">{marketBreadth.isReliable ? 'Reliable breadth sample: eligible for the 20% MSI blend.' : 'Partial sample: breadth is displayed provisionally but excluded from the MSI blend until at least 80% universe coverage is reached.'} Overall MSI uses 80% coin-level MSI + 20% reliable market breadth. Extreme funding-rate positioning remains a separate input.</div>
 </div>
 
+
 {/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
   <div className="text-white text-sm mb-2 font-semibold">📊 Overall Market Sentiment Index (MSI)</div>
@@ -7614,6 +7615,55 @@ latestRSI,
     ))}
   </div>
   <div className="text-[10px] text-gray-500 mt-3">Interpretation: 15M is the earliest warning and can reflect a temporary pullback; 2H shows whether participation is spreading; 4H provides stronger structural context; 1D indicates broader regime alignment. A 15M shift alone is not a confirmed 4H or daily reversal. These are timeframe-based breadth readings, not predictions of an exact reversal time or probability. The scanner uses 1H candles for accumulation analysis, not as a market-transition breadth timeframe.</div>
+</div>
+
+
+{/* Crypto Market Index — market-level performance dashboard, independent of coin signals. */}
+<div className="border border-violet-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div className="text-white text-sm font-semibold">🌐 Crypto Market Index (CMI)</div>
+    <span className="text-[10px] text-gray-500">Binance USDT perpetuals · liquidity-weighted 24H returns · refreshes with shared ticker snapshot · {cryptoMarketIndex.updatedAt === null ? 'waiting for snapshot' : `updated ${new Date(cryptoMarketIndex.updatedAt).toLocaleTimeString()}`}</span>
+  </div>
+  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+    {([
+      ['TOTAL', cryptoMarketIndex.total, 'Overall active USDT perpetual market'],
+      ['BTC', cryptoMarketIndex.btc, 'Bitcoin'],
+      ['ALT', cryptoMarketIndex.alt, 'All active contracts excluding BTC'],
+      ['DeFi', cryptoMarketIndex.defi, 'Curated DeFi contract basket'],
+      ['MEME', cryptoMarketIndex.meme, 'Curated meme-token contract basket']
+    ] as const).map(([label, metric, description]) => (
+      <div key={label} className="rounded bg-gray-800 p-2 min-w-0">
+        <div className="flex items-center justify-between gap-1">
+          <div className="text-gray-300 font-semibold">{label} Index</div>
+          <div className={`font-bold tabular-nums ${(metric.score ?? 0) > 0 ? 'text-green-400' : (metric.score ?? 0) < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+            {metric.score === null ? '—' : `${metric.score > 0 ? '+' : ''}${metric.score.toFixed(1)}`}
+          </div>
+        </div>
+        <div className="text-[10px] text-gray-500 mt-1">{description}</div>
+        <div className="text-[10px] text-gray-400 mt-2">{metric.classification}</div>
+        <div className="text-[10px] text-gray-500 mt-1">
+          24H weighted change: {metric.weightedChange24h === null ? '—' : `${metric.weightedChange24h > 0 ? '+' : ''}${metric.weightedChange24h.toFixed(2)}%`}
+        </div>
+        <div className="text-[10px] text-gray-500">
+          Coverage: {metric.coveragePercent === null ? '—' : `${metric.coveragePercent.toFixed(1)}%`} · {metric.constituents}/{metric.expected} active contracts
+        </div>
+      </div>
+    ))}
+    <div className="rounded bg-gray-800 p-2 min-w-0">
+      <div className="flex items-center justify-between gap-1">
+        <div className="text-gray-300 font-semibold">Market Risk</div>
+        <div className={`font-bold tabular-nums ${(cryptoMarketIndex.risk.score ?? 0) >= 45 ? 'text-red-400' : 'text-amber-300'}`}>
+          {cryptoMarketIndex.risk.score === null ? '—' : `${cryptoMarketIndex.risk.score.toFixed(1)}/100`}
+        </div>
+      </div>
+      <div className="text-[10px] text-gray-500 mt-1">Downside pressure + average absolute 24H move; stress proxy, not implied volatility</div>
+      <div className="text-[10px] text-gray-400 mt-2">{cryptoMarketIndex.risk.classification}</div>
+      <div className="text-[10px] text-gray-500 mt-1">Coverage: {cryptoMarketIndex.risk.coveragePercent === null ? '—' : `${cryptoMarketIndex.risk.coveragePercent.toFixed(1)}%`}</div>
+    </div>
+  </div>
+  <div className="text-[10px] text-gray-500 mt-3">
+    Index score: −100 to +100, derived from square-root quote-volume-weighted 24H returns. DeFi/MEME use transparent curated baskets. CMI provides market context only; it does not alter individual BUY/SELL signals or existing filters.
+  </div>
 </div>
 
     {/* Category distribution is calculated from the unfiltered analyzed universe. */}
