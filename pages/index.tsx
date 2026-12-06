@@ -2329,6 +2329,9 @@ const [signals, setSignals] = useState<any[]>([]);
   // on which technical-analysis batches have finished or on stale signal rows.
   const [marketBreadthTickerSnapshot, setMarketBreadthTickerSnapshot] = useState<any[]>([]);
   const [marketBreadthSnapshotUpdatedAt, setMarketBreadthSnapshotUpdatedAt] = useState<number | null>(null);
+  const [isRefreshingMarketBreadth, setIsRefreshingMarketBreadth] = useState(false);
+  const [marketBreadthRefreshError, setMarketBreadthRefreshError] = useState<string | null>(null);
+  const marketBreadthRefreshInFlightRef = useRef(false);
   const analyzedSymbolSet = useMemo(() => new Set(signals.map((s: any) => s.symbol)), [signals]);
   // Latest all-symbol Binance USDⓈ-M funding-rate snapshot.
   const [fundingRates, setFundingRates] = useState<Record<string, number>>({});
@@ -3341,6 +3344,55 @@ const marketBreadth = useMemo(
   () => calculateMarketBreadth(marketBreadthTickerSnapshot, activeFuturesSymbols.length),
   [marketBreadthTickerSnapshot, activeFuturesSymbols.length]
 );
+
+// Manual breadth refresh is independent of the scanner's candle/batch cycle.
+// It fetches one all-symbol 24H ticker snapshot and publishes it atomically.
+const refreshMarketBreadth = async () => {
+  if (marketBreadthRefreshInFlightRef.current || activeFuturesSymbols.length === 0) return;
+  marketBreadthRefreshInFlightRef.current = true;
+  setIsRefreshingMarketBreadth(true);
+  setMarketBreadthRefreshError(null);
+
+  try {
+    const response = await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr', {
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      throw new Error(`Binance returned HTTP ${response.status}`);
+    }
+
+    const tickerRows = await response.json();
+    if (!Array.isArray(tickerRows)) {
+      throw new Error('Unexpected Binance 24H ticker response');
+    }
+
+    const activeSet = new Set(activeFuturesSymbols);
+    const nextSnapshot: Array<{ symbol: string; priceChangePercent: string; quoteVolume: string }> = [];
+    for (const ticker of tickerRows) {
+      if (typeof ticker?.symbol !== 'string' || !activeSet.has(ticker.symbol)) continue;
+      nextSnapshot.push({
+        symbol: ticker.symbol,
+        priceChangePercent: ticker.priceChangePercent,
+        quoteVolume: ticker.quoteVolume
+      });
+    }
+
+    if (nextSnapshot.length === 0) {
+      throw new Error('No active USDT perpetual ticker data was returned');
+    }
+
+    const updatedAt = Date.now();
+    setMarketBreadthTickerSnapshot(nextSnapshot);
+    setMarketBreadthSnapshotUpdatedAt(updatedAt);
+    setMarketBreadthSnapshotCycle(prev => prev + 1);
+  } catch (error: any) {
+    console.warn('Manual 24H market breadth refresh failed:', error);
+    setMarketBreadthRefreshError(error?.message || 'Refresh failed. Please try again.');
+  } finally {
+    marketBreadthRefreshInFlightRef.current = false;
+    setIsRefreshingMarketBreadth(false);
+  }
+};
 
 // CMI reuses the same all-symbol ticker snapshot as Market Breadth.
 // No additional Binance requests, candle downloads, or per-row recalculation.
@@ -7275,6 +7327,25 @@ latestRSI,
   </div>
   <div className="text-[10px] text-gray-500 mt-1">Counts cover all active USDT perpetuals from the latest successful Binance funding snapshot.</div>
 </div>
+
+{/* 🔹 24h Price Change Summary */}
+    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
+      <div className="flex items-center gap-4 text-sm">
+        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
+        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
+      </div>
+	</div>
+
+{/* 🔸 Volume Color Summary */}
+<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="text-white text-sm mb-2 font-semibold">🔸 Volume Color Summary</div>
+  <div className="flex items-center gap-4 text-sm">
+    <span className="text-green-400 font-semibold">🟢 Green Volume: {summaryCounts.greenVolumeCount}</span>
+    <span className="text-red-400 font-semibold">🔴 Red Volume: {summaryCounts.redVolumeCount}</span>
+  </div>
+</div>
+
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -7375,8 +7446,24 @@ latestRSI,
 <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
     <div className="text-white text-sm font-semibold">📊 24H Market Breadth Distribution</div>
-    <span className="text-[10px] text-gray-500">All active USDT perpetuals · refresh ~60s · feeds Overall MSI (20% when coverage ≥80%) · {marketBreadthSnapshotUpdatedAt === null ? 'waiting for snapshot' : `updated ${new Date(marketBreadthSnapshotUpdatedAt).toLocaleTimeString()}`} · independent of table filters</span>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-[10px] text-gray-500">All active USDT perpetuals · auto-refresh ~60s · feeds Overall MSI (20% when coverage ≥80%) · {marketBreadthSnapshotUpdatedAt === null ? 'waiting for snapshot' : `updated ${new Date(marketBreadthSnapshotUpdatedAt).toLocaleTimeString()}`} · independent of table filters</span>
+      <button
+        type="button"
+        onClick={refreshMarketBreadth}
+        disabled={isRefreshingMarketBreadth || activeFuturesSymbols.length === 0}
+        className="px-3 py-1.5 rounded-md border border-cyan-700 bg-cyan-950 text-cyan-200 text-xs font-semibold hover:bg-cyan-900 disabled:opacity-50 disabled:cursor-not-allowed"
+        aria-label="Refresh 24H Market Breadth Distribution"
+      >
+        {isRefreshingMarketBreadth ? 'Refreshing…' : '↻ Refresh'}
+      </button>
+    </div>
   </div>
+  {marketBreadthRefreshError && (
+    <div className="text-[10px] text-red-300 mb-2" role="status">
+      Manual refresh failed: {marketBreadthRefreshError}. The last successful snapshot is still displayed.
+    </div>
+  )}
   <div className="grid grid-cols-3 gap-2 text-xs">
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Strong winners ≥ +5%</div><div className="text-xl font-bold text-green-400 tabular-nums">{marketBreadth.winners.toLocaleString()}</div></div>
     <div className="rounded bg-gray-800 p-2"><div className="text-gray-400">Stable between −5% and +5%</div><div className="text-xl font-bold text-gray-200 tabular-nums">{marketBreadth.stable.toLocaleString()}</div></div>
@@ -7543,23 +7630,7 @@ latestRSI,
       <div className="text-[10px] text-gray-500 mt-2">Counts use all analyzed symbols, not the currently filtered table. Strength is square-root quote-volume-weighted 24H return from the shared ticker snapshot and is shown only with at least 80% coverage and two constituents. Primary categories are mutually exclusive; mapping is curated and may need updates for new listings.</div>
     </div>
 
-    {/* 🔹 24h Price Change Summary */}
-    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
-      <div className="flex items-center gap-4 text-sm">
-        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
-        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
-      </div>
-	</div>
-
-{/* 🔸 Volume Color Summary */}
-<div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-  <div className="text-white text-sm mb-2 font-semibold">🔸 Volume Color Summary</div>
-  <div className="flex items-center gap-4 text-sm">
-    <span className="text-green-400 font-semibold">🟢 Green Volume: {summaryCounts.greenVolumeCount}</span>
-    <span className="text-red-400 font-semibold">🔴 Red Volume: {summaryCounts.redVolumeCount}</span>
-  </div>
-</div>
+    
 
 
   </div>
