@@ -3258,6 +3258,39 @@ return {
 };
 }, [filteredSignals, fundingRates, activeFuturesSymbols]);
 
+// Today PH breadth reuses the scanner's already-calculated values.
+// It intentionally counts analyzed signal rows only: no extra Binance requests.
+const todayPhBreadth = useMemo(() => {
+  let bullish = 0;
+  let bearish = 0;
+  let unavailable = 0;
+
+  for (const signal of signals) {
+    const value = signal?.todayChangePercent;
+    if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) {
+      unavailable++;
+      continue;
+    }
+    const change = Number(value);
+    if (change > 0) bullish++;
+    else if (change < 0) bearish++;
+    else unavailable++;
+  }
+
+  const classified = bullish + bearish;
+  return {
+    bullish,
+    bearish,
+    unavailable,
+    classified,
+    net: bullish - bearish,
+    bullishPercent: classified ? (bullish / classified) * 100 : null,
+    bearishPercent: classified ? (bearish / classified) * 100 : null,
+    analyzed: signals.length,
+  };
+}, [signals]);
+
+
 type MarketBreadth = {
   winners: number;
   stable: number;
@@ -7536,6 +7569,54 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-1">{marketBreadth.isReliable ? 'Reliable breadth sample: eligible for the 20% MSI blend.' : 'Partial sample: breadth is displayed provisionally but excluded from the MSI blend until at least 80% universe coverage is reached.'} Overall MSI uses 80% coin-level MSI + 20% reliable market breadth. Extreme funding-rate positioning remains a separate input.</div>
 </div>
 
+
+
+{/* 🇵🇭 Today PH Market Breadth — counts existing scanner values only; no extra API calls. */}
+<div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
+  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <div className="text-white text-sm font-semibold">🇵🇭 Today PH Market Breadth</div>
+    <div className="flex items-center gap-2">
+      <span className="text-[10px] text-gray-500">Existing Today PH (%) values · {todayPhBreadth.analyzed.toLocaleString()} analyzed symbols</span>
+      <button
+        type="button"
+        onClick={handleMainScannerRefresh}
+        disabled={isRefreshingScanner || scannerStatus === 'starting' || activeFuturesSymbols.length === 0}
+        className="px-3 py-1.5 rounded-md border border-cyan-700 bg-cyan-950 text-cyan-200 text-xs font-semibold hover:bg-cyan-900 disabled:opacity-50 disabled:cursor-not-allowed"
+        aria-label="Refresh Today PH Market Breadth using main scanner"
+        title="Queues a main scanner rescan; no separate market-data request is made."
+      >
+        {isRefreshingScanner ? 'Scanner refresh queued…' : '↻ Update'}
+      </button>
+    </div>
+  </div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">🟢 Bullish · above 0%</div>
+      <div className="text-xl font-bold text-green-400 tabular-nums">{todayPhBreadth.bullish.toLocaleString()}</div>
+    </div>
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">🔴 Bearish · below 0%</div>
+      <div className="text-xl font-bold text-red-400 tabular-nums">{todayPhBreadth.bearish.toLocaleString()}</div>
+    </div>
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">Net breadth</div>
+      <div className={`text-xl font-bold tabular-nums ${todayPhBreadth.net > 0 ? 'text-green-400' : todayPhBreadth.net < 0 ? 'text-red-400' : 'text-gray-200'}`}>{todayPhBreadth.net > 0 ? '+' : ''}{todayPhBreadth.net.toLocaleString()}</div>
+    </div>
+    <div className="rounded bg-gray-800 p-2">
+      <div className="text-gray-400">Unclassified · 0% / unavailable</div>
+      <div className="text-xl font-bold text-gray-300 tabular-nums">{todayPhBreadth.unavailable.toLocaleString()}</div>
+    </div>
+  </div>
+  <div className="mt-3 h-3 rounded-full overflow-hidden bg-gray-700 flex" aria-label="Today PH market breadth distribution">
+    {todayPhBreadth.classified > 0 && <>
+      <div className="bg-green-500 h-full" style={{ width: `${todayPhBreadth.bullishPercent}%` }} />
+      <div className="bg-red-500 h-full" style={{ width: `${todayPhBreadth.bearishPercent}%` }} />
+    </>}
+  </div>
+  <div className="text-[10px] text-gray-500 mt-2">
+    Counts are calculated from existing analyzed scanner rows and update as scanner batches complete. No extra Binance requests. The Update button queues the main scanner refresh. This is not a full-universe count until every active symbol has been analyzed.
+  </div>
+</div>
 
 {/* 📊 Overall Market Sentiment Index — aggregates equal category votes across all analyzed coins. */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
