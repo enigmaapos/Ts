@@ -7426,14 +7426,7 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-1">Counts cover all active USDT perpetuals from the latest successful Binance funding snapshot.</div>
 </div>
 
-{/* 🔹 24h Price Change Summary */}
-    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
-      <div className="flex items-center gap-4 text-sm">
-        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
-        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
-      </div>
-	</div>
+
 
 {/* 🔸 Volume Color Summary */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
@@ -7443,6 +7436,15 @@ latestRSI,
     <span className="text-red-400 font-semibold">🔴 Red Volume: {summaryCounts.redVolumeCount}</span>
   </div>
 </div>
+
+	  {/* 🔹 24h Price Change Summary */}
+    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
+      <div className="flex items-center gap-4 text-sm">
+        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
+        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
+      </div>
+	</div>
 
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
