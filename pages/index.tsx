@@ -2611,9 +2611,37 @@ const coinMsiBySymbol: Map<string, MSIResult> = useMemo(() => {
   return bySymbol;
 }, [signals, fundingRates]);
 
+// Global symbol lookup uses the already-loaded Binance active-contract universe.
+// It does not trigger candle/ticker requests and can show contracts still waiting
+// for their normal scanner analysis batch.
+const globalSymbolSearchResults = useMemo(() => {
+  if (!searchTerm) return [];
+  const analyzedSymbols = new Set(signals.map((signal: any) => String(signal?.symbol ?? '').toUpperCase()));
+  return activeFuturesSymbols
+    .filter((symbol) => String(symbol).toLowerCase().includes(searchTerm))
+    .map((symbol) => ({
+      symbol,
+      analyzed: analyzedSymbols.has(String(symbol).toUpperCase()),
+      status: analyzedSymbols.has(String(symbol).toUpperCase())
+        ? 'ANALYZED'
+        : (loading || scannerStatus === 'starting' || scannerStatus === 'scanning' || scannerStatus === 'waiting')
+          ? 'WAITING FOR ANALYSIS'
+          : 'ANALYSIS UNAVAILABLE'
+    }))
+    .sort((a, b) => {
+      const aExact = a.symbol.toLowerCase() === searchTerm ? 0 : 1;
+      const bExact = b.symbol.toLowerCase() === searchTerm ? 0 : 1;
+      return aExact - bExact || a.symbol.localeCompare(b.symbol);
+    })
+    .slice(0, 40);
+}, [searchTerm, activeFuturesSymbols, signals, loading, scannerStatus]);
+
 const filteredSignals = useMemo(() => signals.filter((s) => {
   const symbol = s.symbol?.toLowerCase() || '';
   const matchesSearch = !searchTerm || symbol.includes(searchTerm);
+  // A direct symbol search is a locator, not a trading-filter query. Keep the
+  // search result visible regardless of the currently selected scanner filters.
+  if (searchTerm) return matchesSearch;
   const isFavorite = favorites.has(s.symbol);
   const matchesFavoriteView =
     coinListView === 'all' ||
@@ -7426,7 +7454,14 @@ latestRSI,
   <div className="text-[10px] text-gray-500 mt-1">Counts cover all active USDT perpetuals from the latest successful Binance funding snapshot.</div>
 </div>
 
-
+{/* 🔹 24h Price Change Summary */}
+    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
+      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
+      <div className="flex items-center gap-4 text-sm">
+        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
+        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
+      </div>
+	</div>
 
 {/* 🔸 Volume Color Summary */}
 <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
@@ -7436,15 +7471,6 @@ latestRSI,
     <span className="text-red-400 font-semibold">🔴 Red Volume: {summaryCounts.redVolumeCount}</span>
   </div>
 </div>
-
-	  {/* 🔹 24h Price Change Summary */}
-    <div className="border border-gray-700 rounded-lg p-3 bg-gray-900 shadow-sm">
-      <div className="text-white text-sm mb-2 font-semibold">🔹 24h Price Change Summary</div>
-      <div className="flex items-center gap-4 text-sm">
-        <span className="text-green-500 font-semibold">📈 Green: {summaryCounts.greenPriceChangeCount}</span>
-        <span className="text-red-500 font-semibold">📉 Red: {summaryCounts.redPriceChangeCount}</span>     
-      </div>
-	</div>
 
     {/* Foundation market overview dashboard */}
     <div className="border border-cyan-800 rounded-lg p-3 bg-gray-900 shadow-sm">
@@ -7848,8 +7874,46 @@ latestRSI,
       </button>
     )}
   </div>
-</div>	
-	  
+</div>
+
+{searchTerm && (
+  <div className="mb-3 rounded-lg border border-cyan-800 bg-gray-900 p-3" role="status" aria-live="polite">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="text-sm font-semibold text-cyan-300">
+        Global Binance Futures Search
+      </div>
+      <div className="text-xs text-gray-400">
+        {globalSymbolSearchResults.length} matching active contract{globalSymbolSearchResults.length === 1 ? '' : 's'}
+        {globalSymbolSearchResults.length === 40 ? ' (first 40 shown)' : ''}
+      </div>
+    </div>
+    {globalSymbolSearchResults.length > 0 ? (
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {globalSymbolSearchResults.map((result) => (
+          <div key={result.symbol} className="flex min-w-0 items-center justify-between gap-2 rounded border border-gray-700 bg-gray-800 px-3 py-2">
+            <span className="truncate text-sm font-semibold text-white">{result.symbol}</span>
+            <span className={`shrink-0 rounded px-2 py-1 text-[10px] font-semibold ${
+              result.status === 'ANALYZED'
+                ? 'bg-green-900/60 text-green-300'
+                : result.status === 'WAITING FOR ANALYSIS'
+                  ? 'bg-yellow-900/60 text-yellow-300'
+                  : 'bg-orange-900/60 text-orange-300'
+            }`}>{result.status}</span>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <p className="text-sm text-gray-300">
+        {activeFuturesSymbols.length === 0
+          ? 'The active Binance Futures contract list has not loaded yet.'
+          : `No active eligible Binance USDT-M Futures contract matches “${search.trim()}”. It may be a spot-only, delisted, or otherwise ineligible symbol.`}
+      </p>
+    )}
+    <p className="mt-2 text-[11px] text-gray-500">
+      Direct symbol search temporarily bypasses favorites, category, and technical filters. Clearing the search restores your previous filter settings. Search uses the already-loaded contract list and adds no API requests.
+    </p>
+  </div>
+)}
 
 <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
   <span className="text-gray-300">
