@@ -4642,12 +4642,13 @@ for (const loaded of loadedTimeframes) {
     // Reuse the completed-candle index already calculated for Confirmed Reversal.
     const latestRSI14 = latestCompletedIndex >= 0
       ? tfRSI14[latestCompletedIndex] : NaN;
-    // RSI14 Strengthening/Weakening uses a FIXED reference for the entire
-    // active Philippine session. For 15m, the reference is specifically the
-    // previous session's 07:45–08:00 PH candle. For 2h/4h/1d, use the latest
-    // fully closed candle at the same 08:00 PH boundary. Monthly RSI uses the
-    // last fully completed monthly candle because monthly candles do not close
-    // at each daily PH boundary. The reference never rolls every 15 minutes.
+    // RSI14 Strengthening/Weakening reference rules:
+    // - 1D: exact Binance UTC daily candle opening on the 1st of the PREVIOUS
+    //   calendar month (e.g. Dec 12 -> Nov 1; Jan 1 -> Dec 1).
+    // - 15m: preserve the exact previous session 07:45–08:00 PH candle.
+    // - 2h/4h: preserve the existing Philippine 08:00 session boundary.
+    // - 1M: preserve the last fully completed monthly candle.
+    // The 1D monthly reference is exact; never fall back to a nearby candle.
     let currentRunningCandleIndex = -1;
     for (let i = 0; i < tfCandles.length; i++) {
       const candle = tfCandles[i];
@@ -4663,20 +4664,36 @@ for (const loaded of loadedTimeframes) {
       }
     }
 
-    const rsiReferenceBoundary = tf === '1M'
-      ? tfSession.sessionStart
-      : lowerTimeframePhSession.sessionStart;
     let referenceCandleIndex = -1;
-    for (let i = 0; i < tfCandles.length; i++) {
-      const candle = tfCandles[i];
-      if (!Number.isFinite(candle.closeTime) || candle.closeTime > rsiReferenceBoundary) continue;
+    if (tf === '1d') {
+      // Binance 1D klines are keyed by UTC calendar-day opening timestamps.
+      // Anchor the comparison to the first daily candle of the previous
+      // calendar month, not yesterday's / previous PH-session candle.
+      const nowDate = new Date(nowMs);
+      const previousMonthFirstDay = Date.UTC(
+        nowDate.getUTCFullYear(),
+        nowDate.getUTCMonth() - 1,
+        1
+      );
+      referenceCandleIndex = tfCandles.findIndex(candle =>
+        candle.timestamp === previousMonthFirstDay &&
+        Number.isFinite(candle.closeTime) && candle.closeTime <= nowMs
+      );
+    } else {
+      const rsiReferenceBoundary = tf === '1M'
+        ? tfSession.sessionStart
+        : lowerTimeframePhSession.sessionStart;
+      for (let i = 0; i < tfCandles.length; i++) {
+        const candle = tfCandles[i];
+        if (!Number.isFinite(candle.closeTime) || candle.closeTime > rsiReferenceBoundary) continue;
 
-      // 15m must use the exact 07:45 PH candle, not an older fallback candle.
-      if (tf === '15m' && candle.timestamp !== rsiReferenceBoundary - 15 * 60 * 1000) continue;
+        // 15m must use the exact 07:45 PH candle, not an older fallback candle.
+        if (tf === '15m' && candle.timestamp !== rsiReferenceBoundary - 15 * 60 * 1000) continue;
 
-      if (referenceCandleIndex < 0 ||
-          candle.closeTime > tfCandles[referenceCandleIndex].closeTime) {
-        referenceCandleIndex = i;
+        if (referenceCandleIndex < 0 ||
+            candle.closeTime > tfCandles[referenceCandleIndex].closeTime) {
+          referenceCandleIndex = i;
+        }
       }
     }
 
@@ -4708,7 +4725,11 @@ for (const loaded of loadedTimeframes) {
       previousClosedTimestamp: referenceCandleIndex >= 0 ? tfCandles[referenceCandleIndex].timestamp : null,
       referenceTimestamp: referenceCandleIndex >= 0 ? tfCandles[referenceCandleIndex].timestamp : null,
       currentRunningTimestamp: currentRunningCandleIndex >= 0 ? tfCandles[currentRunningCandleIndex].timestamp : null,
-      referenceType: tf === '1M' ? 'LAST COMPLETED MONTH' : 'PREVIOUS PH SESSION 07:45–08:00 CLOSE'
+      referenceType: tf === '1d'
+        ? 'FIRST DAILY CANDLE OF PREVIOUS UTC MONTH'
+        : tf === '1M'
+        ? 'LAST COMPLETED MONTH'
+        : 'PREVIOUS PH SESSION 07:45–08:00 CLOSE'
     };
     const rsi14Zone = Number.isFinite(latestRSI14)
       ? latestRSI14 > 50 ? 'ABOVE 50' : latestRSI14 < 50 ? 'BELOW 50' : 'AT 50'
@@ -7711,7 +7732,7 @@ latestRSI,
                     }>{item.rsi14Change?.status ?? 'N/A'}</strong>
                   </div>
                   <div className="text-[10px] text-gray-400">
-                    Session reference: {Number.isFinite(item.rsi14Change?.referenceRSI14 ?? item.rsi14Change?.previousClosedRSI14)
+                    {item.rsi14Change?.referenceType === 'FIRST DAILY CANDLE OF PREVIOUS UTC MONTH' ? 'Previous-month day-1 reference: ' : 'Session reference: '}{Number.isFinite(item.rsi14Change?.referenceRSI14 ?? item.rsi14Change?.previousClosedRSI14)
                       ? Number(item.rsi14Change.referenceRSI14 ?? item.rsi14Change.previousClosedRSI14).toFixed(2) : 'N/A'}
                     {' → '}Current running: {Number.isFinite(item.rsi14Change?.currentRunningRSI14)
                       ? Number(item.rsi14Change.currentRunningRSI14).toFixed(2) : 'N/A'}
