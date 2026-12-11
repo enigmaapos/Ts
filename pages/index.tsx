@@ -2252,6 +2252,7 @@ dailyReversalEnabledRef.current = dailyReversalExpanded;
 const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 'negative' | 'neutral'>('all');
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
+const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2511,6 +2512,17 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     }
   }
 
+  // Dedicated 1D trend filter: reuse the daily timeframe's existing Main Trend
+  // result. This is independent of MTF-wide alignment and RSI14 momentum change.
+  if (dailyTrendDirectionFilter !== 'all') {
+    const dailyMainTrend = mtf?.['1d']?.mainTrend;
+    if (dailyTrendDirectionFilter === 'na') {
+      if (dailyMainTrend === 'bullish' || dailyMainTrend === 'bearish') return false;
+    } else if (dailyMainTrend !== dailyTrendDirectionFilter) {
+      return false;
+    }
+  }
+
   // 24H price-change color filter uses the existing Binance ticker field.
   if (priceChange24hFilter !== 'all') {
     const change = Number.parseFloat(String(s.priceChangePercent ?? ''));
@@ -2653,7 +2665,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   return true;
 }), [
   signals, searchTerm, favorites, coinListView, coinMsiBySymbol, marketCategoryFilter,
-  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter,
+  fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
@@ -2879,7 +2891,7 @@ useEffect(() => {
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, timeframe,
     priceChange24hFilter, msiFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter,
     ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
-    fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter,
+    fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
@@ -7048,6 +7060,16 @@ latestRSI,
         </label>
 
         <label className="flex flex-col gap-1 text-xs text-gray-300">
+          <span>1D Main Trend Direction</span>
+          <select value={dailyTrendDirectionFilter} onChange={(e) => setDailyTrendDirectionFilter(e.target.value as typeof dailyTrendDirectionFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+            <option value="all">All 1D trend directions</option>
+            <option value="bullish">1D Bullish</option>
+            <option value="bearish">1D Bearish</option>
+            <option value="na">N/A — 1D trend unavailable</option>
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>MTF Main Trend Direction</span>
           <select value={mtfTrendDirectionFilter} onChange={(e) => setMtfTrendDirectionFilter(e.target.value as typeof mtfTrendDirectionFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
             <option value="all">All trend directions</option>
@@ -7159,6 +7181,7 @@ latestRSI,
           setFundingRateFilter('all');
           setMtfAlignmentFilter('all');
           setMtfTrendDirectionFilter('all');
+          setDailyTrendDirectionFilter('all');
           setPreviousDivergence15mFilter('all');
           setPreviousDivergence2hFilter('all');
           setPreviousDivergence4hFilter('all');
