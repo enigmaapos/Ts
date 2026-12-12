@@ -2257,6 +2257,8 @@ const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence1dFilter, setPreviousDivergence1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
+const [dailyBullishDivergenceFilter, setDailyBullishDivergenceFilter] = useState<'all' | 'yes' | 'no' | 'na'>('all');
+const [dailyBearishDivergenceFilter, setDailyBearishDivergenceFilter] = useState<'all' | 'yes' | 'no' | 'na'>('all');
 const [previousDivergence1MFilter, setPreviousDivergence1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [rsi14Change15mFilter, setRsi14Change15mFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change2hFilter, setRsi14Change2hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
@@ -2480,6 +2482,30 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     }
   }
 
+  // Dedicated 1D divergence filters always read the daily timeframe result,
+  // independent of the main scanner timeframe and generic divergence filters.
+  const dailyBullishDivergence = mtf?.['1d']?.bullishDivergence;
+  if (dailyBullishDivergenceFilter !== 'all') {
+    if (dailyBullishDivergenceFilter === 'na') {
+      if (dailyBullishDivergence?.available === true) return false;
+    } else if (dailyBullishDivergence?.available !== true ||
+      (dailyBullishDivergenceFilter === 'yes' && dailyBullishDivergence.divergence !== true) ||
+      (dailyBullishDivergenceFilter === 'no' && dailyBullishDivergence.divergence !== false)) {
+      return false;
+    }
+  }
+
+  const dailyBearishDivergence = mtf?.['1d']?.bearishDivergence;
+  if (dailyBearishDivergenceFilter !== 'all') {
+    if (dailyBearishDivergenceFilter === 'na') {
+      if (dailyBearishDivergence?.available === true) return false;
+    } else if (dailyBearishDivergence?.available !== true ||
+      (dailyBearishDivergenceFilter === 'yes' && dailyBearishDivergence.divergence !== true) ||
+      (dailyBearishDivergenceFilter === 'no' && dailyBearishDivergence.divergence !== false)) {
+      return false;
+    }
+  }
+
   const rsi14ChangeFilters: Array<[string, string]> = [
     ['15m', rsi14Change15mFilter],
     ['2h', rsi14Change2hFilter],
@@ -2667,6 +2693,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   signals, searchTerm, favorites, coinListView, coinMsiBySymbol, marketCategoryFilter,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -2893,6 +2920,7 @@ useEffect(() => {
     ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
+    dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, accumulationSortOrder, weakPumpDumpSortOrder, sortField, sortOrder]);
@@ -7100,6 +7128,26 @@ latestRSI,
           </label>
         ))}
 
+        <label className="flex flex-col gap-1 text-xs text-gray-300">
+          <span>1D Bullish Divergence</span>
+          <select value={dailyBullishDivergenceFilter} onChange={(e) => setDailyBullishDivergenceFilter(e.target.value as typeof dailyBullishDivergenceFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+            <option value="all">All 1D bullish divergence results</option>
+            <option value="yes">Yes — bullish divergence detected</option>
+            <option value="no">No — no bullish divergence</option>
+            <option value="na">N/A — insufficient 1D data</option>
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1 text-xs text-gray-300">
+          <span>1D Bearish Divergence</span>
+          <select value={dailyBearishDivergenceFilter} onChange={(e) => setDailyBearishDivergenceFilter(e.target.value as typeof dailyBearishDivergenceFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+            <option value="all">All 1D bearish divergence results</option>
+            <option value="yes">Yes — bearish divergence detected</option>
+            <option value="no">No — no bearish divergence</option>
+            <option value="na">N/A — insufficient 1D data</option>
+          </select>
+        </label>
+
         {([
           ['15m', rsi14Change15mFilter, setRsi14Change15mFilter],
           ['2H', rsi14Change2hFilter, setRsi14Change2hFilter],
@@ -7187,6 +7235,8 @@ latestRSI,
           setPreviousDivergence4hFilter('all');
           setPreviousDivergence1dFilter('all');
           setPreviousDivergence1MFilter('all');
+          setDailyBullishDivergenceFilter('all');
+          setDailyBearishDivergenceFilter('all');
           setRsi14Change15mFilter('all');
           setRsi14Change2hFilter('all');
           setRsi14Change4hFilter('all');
