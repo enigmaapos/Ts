@@ -2391,6 +2391,10 @@ const trendFilterMatches = (s: any, key: string, selectedTimeframe: string): boo
   // No breakout means both breakout checks explicitly returned false.
   // Null/undefined values are unavailable data, not a confirmed no-breakout state.
   if (key === 'noBreakout') return s.bullishBreakout === false && s.bearishBreakout === false;
+  if (key === 'previousSessionBullishBreakout') return s.previousSessionBreakout?.bullish === true;
+  if (key === 'previousSessionBearishBreakout') return s.previousSessionBreakout?.bearish === true;
+  if (key === 'previousSessionNoBreakout') return s.previousSessionBreakout?.available === true && s.previousSessionBreakout?.noBreakout === true;
+  if (key === 'previousSessionBreakoutNA') return s.previousSessionBreakout?.available !== true;
 
   const field = trendKeyToBooleanField[key];
   if (!field) return false;
@@ -2986,6 +2990,19 @@ const noBreakoutCount = filteredSignals.filter(
   (s) => s.bullishBreakout === false && s.bearishBreakout === false
 ).length;
 
+const previousSessionBullishBreakoutCount = filteredSignals.filter(
+  (s) => s.previousSessionBreakout?.bullish === true
+).length;
+const previousSessionBearishBreakoutCount = filteredSignals.filter(
+  (s) => s.previousSessionBreakout?.bearish === true
+).length;
+const previousSessionNoBreakoutCount = filteredSignals.filter(
+  (s) => s.previousSessionBreakout?.available === true && s.previousSessionBreakout?.noBreakout === true
+).length;
+const previousSessionBreakoutNACount = filteredSignals.filter(
+  (s) => s.previousSessionBreakout?.available !== true
+).length;
+
 const breakoutFailureCount = filteredSignals.filter(
   (s) => s.breakoutFailure === true
 ).length;
@@ -3095,6 +3112,10 @@ return {
   bullishBreakoutCount,
   bearishBreakoutCount,
   noBreakoutCount,
+  previousSessionBullishBreakoutCount,
+  previousSessionBearishBreakoutCount,
+  previousSessionNoBreakoutCount,
+  previousSessionBreakoutNACount,
   breakoutFailureCount,
   testedPrevHighCount,
   testedPrevLowCount,
@@ -4243,6 +4264,55 @@ const lowerTimeframePhSession = getSessions();
         const prevSessionLow = candlesPrev.length > 0 ? Math.min(...candlesPrev.map(c => c.low)) : null;
         const prevSessionHigh = candlesPrev.length > 0 ? Math.max(...candlesPrev.map(c => c.high)) : null;
 
+        // Confirmed PREVIOUS-session breakout:
+        // compare the previous completed session's final close against the
+        // high/low of the completed session immediately before it.
+        // For 15m/2h/4h/1d, sessions use the existing PH 08:00-08:00 window;
+        // 1M uses UTC calendar months. A wick alone is not a confirmed breakout.
+        const previousSessionDuration = prevSessionEnd - prevSessionStart;
+        const priorSessionStart = interval === '1M'
+          ? Date.UTC(
+              new Date(prevSessionStart).getUTCFullYear(),
+              new Date(prevSessionStart).getUTCMonth() - 1,
+              1
+            )
+          : prevSessionStart - previousSessionDuration;
+        const priorSessionCandles = candles.filter(c =>
+          c.timestamp >= priorSessionStart &&
+          c.timestamp < prevSessionStart &&
+          Number.isFinite(c.closeTime) &&
+          c.closeTime <= nowMs
+        );
+        const previousSessionFinalClose = candlesPrev.length
+          ? candlesPrev[candlesPrev.length - 1].close : null;
+        const priorSessionHigh = priorSessionCandles.length
+          ? Math.max(...priorSessionCandles.map(c => c.high)) : null;
+        const priorSessionLow = priorSessionCandles.length
+          ? Math.min(...priorSessionCandles.map(c => c.low)) : null;
+        const previousSessionBreakoutAvailable = Boolean(
+          candlesPrev.length > 0 && priorSessionCandles.length > 0 &&
+          Number.isFinite(previousSessionFinalClose) &&
+          Number.isFinite(priorSessionHigh) && Number.isFinite(priorSessionLow)
+        );
+        const previousSessionBullishBreakout = previousSessionBreakoutAvailable
+          ? previousSessionFinalClose! > priorSessionHigh! : null;
+        const previousSessionBearishBreakout = previousSessionBreakoutAvailable
+          ? previousSessionFinalClose! < priorSessionLow! : null;
+        const previousSessionBreakout = {
+          available: previousSessionBreakoutAvailable,
+          bullish: previousSessionBullishBreakout,
+          bearish: previousSessionBearishBreakout,
+          noBreakout: previousSessionBreakoutAvailable &&
+            previousSessionBullishBreakout === false && previousSessionBearishBreakout === false,
+          previousSessionClose: Number.isFinite(previousSessionFinalClose) ? previousSessionFinalClose : null,
+          referenceSessionHigh: priorSessionHigh,
+          referenceSessionLow: priorSessionLow,
+          previousSessionStart: prevSessionStart,
+          previousSessionEnd: prevSessionEnd,
+          referenceSessionStart: priorSessionStart,
+          referenceSessionEnd: prevSessionStart
+        };
+
 	     // Filter all candles that fall within the previous session range
 const prevSessionCandles = candles.filter((candle) => {
   return candle.timestamp >= prevSessionStart &&
@@ -4678,6 +4748,8 @@ for (const loaded of loadedTimeframes) {
       ? currentSessionHigh > previousSessionHigh : null;
     const bearishBreakout = currentSessionLow !== null && previousSessionLow !== null
       ? currentSessionLow < previousSessionLow : null;
+    // Previous-session confirmed breakout is intentionally separate from the
+    // existing current-session high/low breakout checks above.
 
     // Reuse the completed-candle index already calculated for Confirmed Reversal.
     const latestRSI14 = latestCompletedIndex >= 0
@@ -5978,6 +6050,7 @@ mainTrend,
   breakout,
   bullishBreakout,
   bearishBreakout,
+  previousSessionBreakout,
 prevClosedGreen,
 prevClosedRed,
   oneDayTwoPreviousRedCloses,
@@ -6501,7 +6574,7 @@ latestRSI,
     {/* 🔷 Trend Filters Section */}
 <div>
   <p className="text-gray-400 mb-2 font-semibold">
-    📊 Trend Filters — Filter by Main Trend, previous session close, or breakout results shown in the scanner:
+    📊 Trend Filters — Includes current-session breakout checks and confirmed previous-session close breakouts:
   </p>
   <div className="flex flex-wrap gap-2">
     {[
@@ -6558,6 +6631,30 @@ latestRSI,
         key: 'noBreakout',
         count: summaryCounts.noBreakoutCount,
         color: 'text-gray-300',
+      },
+      {
+        label: 'Previous Session Bullish Breakout',
+        key: 'previousSessionBullishBreakout',
+        count: summaryCounts.previousSessionBullishBreakoutCount,
+        color: 'text-green-300',
+      },
+      {
+        label: 'Previous Session Bearish Breakout',
+        key: 'previousSessionBearishBreakout',
+        count: summaryCounts.previousSessionBearishBreakoutCount,
+        color: 'text-red-300',
+      },
+      {
+        label: 'No Previous Session Breakout',
+        key: 'previousSessionNoBreakout',
+        count: summaryCounts.previousSessionNoBreakoutCount,
+        color: 'text-gray-300',
+      },
+      {
+        label: 'Previous Session Breakout N/A',
+        key: 'previousSessionBreakoutNA',
+        count: summaryCounts.previousSessionBreakoutNACount,
+        color: 'text-gray-400',
       },
     ].map(({ label, key, count, color }) => (
       <button
