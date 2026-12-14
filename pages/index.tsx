@@ -4704,18 +4704,18 @@ for (const loaded of loadedTimeframes) {
     // Confirmed Previous Closed Session Breakout:
     // use the final completed candle CLOSE of the previous session, not an
     // intr-session close or a wick. Wick crossings are exposed separately.
-    const previousSessionClose = divergencePreviousIndexed.length
+    const divergencePreviousSessionClose = divergencePreviousIndexed.length
       ? divergencePreviousIndexed[divergencePreviousIndexed.length - 1].c.close : null;
     const breakoutPreviousSessionHigh = previousClosedSessionHighItem?.c.high ?? null;
     const breakoutPreviousSessionLow = previousClosedSessionLowItem?.c.low ?? null;
     const breakoutPriorSessionHigh = priorSessionHighItem?.c.high ?? null;
     const breakoutPriorSessionLow = priorSessionLowItem?.c.low ?? null;
     const previousSessionBreakoutAvailable =
-      Number.isFinite(previousSessionClose) &&
+      Number.isFinite(divergencePreviousSessionClose) &&
       Number.isFinite(breakoutPriorSessionHigh) && Number.isFinite(breakoutPriorSessionLow) &&
       Number.isFinite(breakoutPreviousSessionHigh) && Number.isFinite(breakoutPreviousSessionLow);
-    const previousSessionBullishBreakout = previousSessionBreakoutAvailable && previousSessionClose > breakoutPriorSessionHigh;
-    const previousSessionBearishBreakout = previousSessionBreakoutAvailable && previousSessionClose < breakoutPriorSessionLow;
+    const previousSessionBullishBreakout = previousSessionBreakoutAvailable && divergencePreviousSessionClose > breakoutPriorSessionHigh;
+    const previousSessionBearishBreakout = previousSessionBreakoutAvailable && divergencePreviousSessionClose < breakoutPriorSessionLow;
     const previousSessionBullishWickOnly = previousSessionBreakoutAvailable &&
       breakoutPreviousSessionHigh > breakoutPriorSessionHigh && !previousSessionBullishBreakout;
     const previousSessionBearishWickOnly = previousSessionBreakoutAvailable &&
@@ -4730,7 +4730,7 @@ for (const loaded of loadedTimeframes) {
       signal: !previousSessionBreakoutAvailable ? 'N/A'
         : previousSessionBullishBreakout ? 'BULLISH'
         : previousSessionBearishBreakout ? 'BEARISH' : 'NONE',
-      previousSessionClose: Number.isFinite(previousSessionClose) ? previousSessionClose : null,
+      previousSessionClose: Number.isFinite(divergencePreviousSessionClose) ? divergencePreviousSessionClose : null,
       priorSessionHigh: breakoutPriorSessionHigh,
       priorSessionLow: breakoutPriorSessionLow,
       previousSessionHigh: breakoutPreviousSessionHigh,
