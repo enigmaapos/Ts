@@ -2260,11 +2260,11 @@ const [previousDivergence1dFilter, setPreviousDivergence1dFilter] = useState<'al
 const [dailyBullishDivergenceFilter, setDailyBullishDivergenceFilter] = useState<'all' | 'yes' | 'no' | 'na'>('all');
 const [dailyBearishDivergenceFilter, setDailyBearishDivergenceFilter] = useState<'all' | 'yes' | 'no' | 'na'>('all');
 const [previousDivergence1MFilter, setPreviousDivergence1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
-const [previousBreakout15mFilter, setPreviousBreakout15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
-const [previousBreakout2hFilter, setPreviousBreakout2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
-const [previousBreakout4hFilter, setPreviousBreakout4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
-const [previousBreakout1dFilter, setPreviousBreakout1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
-const [previousBreakout1MFilter, setPreviousBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
+const [previousBreakout15mFilter, setPreviousBreakout15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
+const [previousBreakout2hFilter, setPreviousBreakout2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
+const [previousBreakout4hFilter, setPreviousBreakout4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
+const [previousBreakout1dFilter, setPreviousBreakout1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
+const [previousBreakout1MFilter, setPreviousBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
 const [rsi14Change15mFilter, setRsi14Change15mFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change2hFilter, setRsi14Change2hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change4hFilter, setRsi14Change4hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
@@ -4701,15 +4701,11 @@ for (const loaded of loadedTimeframes) {
       priorSessionTimestamp: divergencePriorIndexed.at(-1)?.c.timestamp ?? null
     };
 
-    // Evaluate only the two completed sessions: previous
-    // [prevSessionStart, sessionStart) versus other-previous
-    // [otherPreviousSessionStart, prevSessionStart). The current session is
-    // intentionally not read by this breakout calculation.
-    // For 15m/2h/4h/1d these are Philippine 08:00–08:00 sessions; 1M remains
-    // calendar-month based because monthly candles cannot represent daily sessions.
-    // For monthly candles, calculate the exact start of the month before the
-    // previous month (month lengths vary). Lower timeframes use consecutive
-    // 24-hour Philippine sessions.
+    // Previous Closed Session Breakout compares the previous completed
+    // session's high/low range with the immediately preceding completed
+    // session's high/low range. This mirrors the existing wick-based breakout
+    // formula; the current session is deliberately excluded.
+    // 15m/2h/4h/1d use PH 08:00–08:00 sessions; 1M uses calendar months.
     const otherPreviousSessionStart = tf === '1M'
       ? Date.UTC(
           new Date(tfSession.prevSessionStart).getUTCFullYear(),
@@ -4720,7 +4716,7 @@ for (const loaded of loadedTimeframes) {
     const otherPreviousSessionIndexed = completedIndexed.filter(({ c }) =>
       c.timestamp >= otherPreviousSessionStart && c.timestamp < tfSession.prevSessionStart
     );
-    const previousSessionLast = previousSessionIndexed.at(-1)?.c ?? null;
+
     let otherPreviousHigh: number | null = null;
     let otherPreviousLow: number | null = null;
     for (const { c } of otherPreviousSessionIndexed) {
@@ -4728,28 +4724,33 @@ for (const loaded of loadedTimeframes) {
       otherPreviousHigh = otherPreviousHigh === null ? c.high : Math.max(otherPreviousHigh, c.high);
       otherPreviousLow = otherPreviousLow === null ? c.low : Math.min(otherPreviousLow, c.low);
     }
-    const otherPreviousHighCross = otherPreviousHigh !== null && previousSessionHigh !== null && previousSessionHigh > otherPreviousHigh;
-    const otherPreviousLowCross = otherPreviousLow !== null && previousSessionLow !== null && previousSessionLow < otherPreviousLow;
-    const previousSessionCloseForBreakout = previousSessionLast?.close ?? null;
+
     const previousSessionBreakoutAvailable =
-      Number.isFinite(previousSessionCloseForBreakout) && Number.isFinite(otherPreviousHigh) &&
-      Number.isFinite(otherPreviousLow) && Number.isFinite(previousSessionHigh) && Number.isFinite(previousSessionLow);
-    const previousSessionBullishBreakout = previousSessionBreakoutAvailable && previousSessionCloseForBreakout > otherPreviousHigh!;
-    const previousSessionBearishBreakout = previousSessionBreakoutAvailable && previousSessionCloseForBreakout < otherPreviousLow!;
-    const previousSessionBullishWickOnly = previousSessionBreakoutAvailable && otherPreviousHighCross && !previousSessionBullishBreakout;
-    const previousSessionBearishWickOnly = previousSessionBreakoutAvailable && otherPreviousLowCross && !previousSessionBearishBreakout;
+      previousSessionIndexed.length > 0 &&
+      otherPreviousSessionIndexed.length > 0 &&
+      Number.isFinite(previousSessionHigh) &&
+      Number.isFinite(previousSessionLow) &&
+      Number.isFinite(otherPreviousHigh) &&
+      Number.isFinite(otherPreviousLow);
+
+    const previousSessionBullishBreakout =
+      previousSessionBreakoutAvailable && previousSessionHigh! > otherPreviousHigh!;
+    const previousSessionBearishBreakout =
+      previousSessionBreakoutAvailable && previousSessionLow! < otherPreviousLow!;
     const previousSessionBreakout = {
       available: previousSessionBreakoutAvailable,
       bullish: previousSessionBullishBreakout,
       bearish: previousSessionBearishBreakout,
-      wickOnly: previousSessionBullishWickOnly || previousSessionBearishWickOnly,
-      bullishWickOnly: previousSessionBullishWickOnly,
-      bearishWickOnly: previousSessionBearishWickOnly,
-      signal: !previousSessionBreakoutAvailable ? 'N/A' : previousSessionBullishBreakout ? 'BULLISH' : previousSessionBearishBreakout ? 'BEARISH' : 'NONE',
-      previousSessionClose: Number.isFinite(previousSessionCloseForBreakout) ? previousSessionCloseForBreakout : null,
-      priorSessionHigh: otherPreviousHigh, priorSessionLow: otherPreviousLow,
-      previousSessionHigh, previousSessionLow,
-      previousSessionTimestamp: previousSessionLast?.timestamp ?? null,
+      both: previousSessionBullishBreakout && previousSessionBearishBreakout,
+      signal: !previousSessionBreakoutAvailable ? 'N/A'
+        : previousSessionBullishBreakout && previousSessionBearishBreakout ? 'BOTH'
+        : previousSessionBullishBreakout ? 'BULLISH'
+        : previousSessionBearishBreakout ? 'BEARISH' : 'NONE',
+      previousSessionHigh,
+      previousSessionLow,
+      priorSessionHigh: otherPreviousHigh,
+      priorSessionLow: otherPreviousLow,
+      previousSessionTimestamp: previousSessionIndexed.at(-1)?.c.timestamp ?? null,
       priorSessionTimestamp: otherPreviousSessionIndexed.at(-1)?.c.timestamp ?? null
     };
 
@@ -4927,7 +4928,7 @@ for (const loaded of loadedTimeframes) {
       bearishDivergence: { available: false, divergence: false, type: 'bearish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       bullishDivergence: { available: false, divergence: false, type: 'bullish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       previousSessionDivergence: { available: false, bearish: false, bullish: false, signal: 'N/A', previousSessionHigh: null, priorSessionHigh: null, previousSessionLow: null, priorSessionLow: null, previousSessionRSI: null, priorSessionRSI: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
-      previousSessionBreakout: { available: false, bearish: false, bullish: false, wickOnly: false, bullishWickOnly: false, bearishWickOnly: false, signal: 'N/A', previousSessionClose: null, priorSessionHigh: null, priorSessionLow: null, previousSessionHigh: null, previousSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
+      previousSessionBreakout: { available: false, bearish: false, bullish: false, both: false, signal: 'N/A', previousSessionHigh: null, previousSessionLow: null, priorSessionHigh: null, priorSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
       confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
     };
@@ -7294,7 +7295,7 @@ latestRSI,
               <span className="transition-transform group-open:rotate-180">⌄</span>
             </span>
           </summary>
-          <p className="mt-2 text-[11px] text-gray-400">Only the two previous completed sessions are compared: the immediately previous session (breakout candle/session) versus the session before it (reference high/low). Today's/current session is excluded. 15m, 2H, 4H and 1D use Philippine 08:00–08:00 boundaries; 1M uses calendar months.</p>
+          <p className="mt-2 text-[11px] text-gray-400">Only the two previous completed sessions are compared: the previous session's HIGH/LOW versus the other previous session's HIGH/LOW. This is wick/range based (not close based); both directions can trigger together. Today's/current session is excluded. 15m, 2H, 4H and 1D use Philippine 08:00–08:00 boundaries; 1M uses calendar months.</p>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {([
           ['15m', previousBreakout15mFilter, setPreviousBreakout15mFilter],
@@ -7307,9 +7308,10 @@ latestRSI,
             <span>{tf} Previous Session vs Other Previous Session</span>
             <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
               <option value="all">All results</option>
-              <option value="bullish">Confirmed bullish breakout</option>
-              <option value="bearish">Confirmed bearish breakout</option>
-              <option value="none">No confirmed breakout</option>
+              <option value="bullish">Bullish high breakout</option>
+              <option value="bearish">Bearish low breakout</option>
+              <option value="both">Both high and low breakout</option>
+              <option value="none">No breakout</option>
               <option value="na">N/A — insufficient data</option>
             </select>
           </label>
@@ -8037,7 +8039,8 @@ latestRSI,
                   <span className="text-gray-400">Previous Closed Session Breakout</span>
                   <strong className={
                     item.previousSessionBreakout?.signal === 'BULLISH' ? 'text-green-400' :
-                    item.previousSessionBreakout?.signal === 'BEARISH' ? 'text-red-400' : 'text-gray-500'
+                    item.previousSessionBreakout?.signal === 'BEARISH' ? 'text-red-400' :
+                    item.previousSessionBreakout?.signal === 'BOTH' ? 'text-yellow-300' : 'text-gray-500'
                   }>
                     {item.previousSessionBreakout?.available === false
                       ? 'N/A'
@@ -8046,12 +8049,8 @@ latestRSI,
                 </div>
                 {item.previousSessionBreakout?.available && (
                   <div className="text-[10px] text-gray-400">
-                    Previous session close: {Number(item.previousSessionBreakout.previousSessionClose).toPrecision(7)}
-                    {' | '}Other previous high: {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)}
-                    {' | '}Other previous low: {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)}
-                    {item.previousSessionBreakout.wickOnly && (
-                      <span className="text-amber-300">{' | '}WICK-ONLY (no confirmed close)</span>
-                    )}
+                    Previous session high/low: {Number(item.previousSessionBreakout.previousSessionHigh).toPrecision(7)} / {Number(item.previousSessionBreakout.previousSessionLow).toPrecision(7)}
+                    {' | '}Reference high/low: {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)} / {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)}
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
