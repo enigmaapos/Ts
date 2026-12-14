@@ -2265,6 +2265,11 @@ const [previousBreakout2hFilter, setPreviousBreakout2hFilter] = useState<'all' |
 const [previousBreakout4hFilter, setPreviousBreakout4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
 const [previousBreakout1dFilter, setPreviousBreakout1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
 const [previousBreakout1MFilter, setPreviousBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'na'>('all');
+const [currentBreakout15mFilter, setCurrentBreakout15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'wick' | 'none' | 'na'>('all');
+const [currentBreakout2hFilter, setCurrentBreakout2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'wick' | 'none' | 'na'>('all');
+const [currentBreakout4hFilter, setCurrentBreakout4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'wick' | 'none' | 'na'>('all');
+const [currentBreakout1dFilter, setCurrentBreakout1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'wick' | 'none' | 'na'>('all');
+const [currentBreakout1MFilter, setCurrentBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'wick' | 'none' | 'na'>('all');
 const [rsi14Change15mFilter, setRsi14Change15mFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change2hFilter, setRsi14Change2hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change4hFilter, setRsi14Change4hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
@@ -2507,6 +2512,21 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     }
   }
 
+  // Current-session breakout filters are deliberately separate from the completed-session result.
+  const currentBreakoutFilters: Array<[string, string]> = [
+    ['15m', currentBreakout15mFilter], ['2h', currentBreakout2hFilter],
+    ['4h', currentBreakout4hFilter], ['1d', currentBreakout1dFilter], ['1M', currentBreakout1MFilter]
+  ];
+  for (const [tf, selected] of currentBreakoutFilters) {
+    if (selected === 'all') continue;
+    const currentBreakout = mtf?.[tf]?.currentSessionBreakout;
+    if (selected === 'na') {
+      if (currentBreakout?.available === true) return false;
+    } else if (currentBreakout?.available !== true || currentBreakout.signal !== selected.toUpperCase()) {
+      return false;
+    }
+  }
+
   // Dedicated 1D divergence filters always read the daily timeframe result,
   // independent of the main scanner timeframe and generic divergence filters.
   const dailyBullishDivergence = mtf?.['1d']?.bullishDivergence;
@@ -2719,6 +2739,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter,
+  currentBreakout15mFilter, currentBreakout2hFilter, currentBreakout4hFilter, currentBreakout1dFilter, currentBreakout1MFilter,
   dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
@@ -2947,6 +2968,7 @@ useEffect(() => {
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter,
+  currentBreakout15mFilter, currentBreakout2hFilter, currentBreakout4hFilter, currentBreakout1dFilter, currentBreakout1MFilter,
     dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
@@ -4701,25 +4723,35 @@ for (const loaded of loadedTimeframes) {
       priorSessionTimestamp: divergencePriorIndexed.at(-1)?.c.timestamp ?? null
     };
 
-    // Confirmed Previous Closed Session Breakout:
-    // use the final completed candle CLOSE of the previous session, not an
-    // intr-session close or a wick. Wick crossings are exposed separately.
-    const divergencePreviousSessionClose = divergencePreviousIndexed.length
-      ? divergencePreviousIndexed[divergencePreviousIndexed.length - 1].c.close : null;
-    const breakoutPreviousSessionHigh = previousClosedSessionHighItem?.c.high ?? null;
-    const breakoutPreviousSessionLow = previousClosedSessionLowItem?.c.low ?? null;
-    const breakoutPriorSessionHigh = priorSessionHighItem?.c.high ?? null;
-    const breakoutPriorSessionLow = priorSessionLowItem?.c.low ?? null;
+    // Three consecutive sessions use the same session boundaries as tfSession:
+    // current [sessionStart, sessionEnd), previous [prevSessionStart, sessionStart),
+    // and other-previous [prevSessionStart - sessionLength, prevSessionStart).
+    // For 15m/2h/4h/1d these are Philippine 08:00–08:00 sessions; 1M remains
+    // calendar-month based because monthly candles cannot represent daily sessions.
+    const sessionLength = tfSession.sessionStart - tfSession.prevSessionStart;
+    const otherPreviousSessionStart = tfSession.prevSessionStart - sessionLength;
+    const otherPreviousSessionIndexed = completedIndexed.filter(({ c }) =>
+      c.timestamp >= otherPreviousSessionStart && c.timestamp < tfSession.prevSessionStart
+    );
+    const currentSessionAllIndexed = tfCandles
+      .map((c, index) => ({ c, index }))
+      .filter(({ c }) => c.timestamp >= tfSession.sessionStart && c.timestamp < tfSession.sessionEnd);
+    const currentSessionLast = currentSessionAllIndexed.at(-1)?.c ?? null;
+    const previousSessionLast = previousSessionIndexed.at(-1)?.c ?? null;
+    const otherPreviousHigh = otherPreviousSessionIndexed.length
+      ? Math.max(...otherPreviousSessionIndexed.map(({ c }) => c.high)) : null;
+    const otherPreviousLow = otherPreviousSessionIndexed.length
+      ? Math.min(...otherPreviousSessionIndexed.map(({ c }) => c.low)) : null;
+    const otherPreviousHighCross = otherPreviousHigh !== null && previousSessionHigh !== null && previousSessionHigh > otherPreviousHigh;
+    const otherPreviousLowCross = otherPreviousLow !== null && previousSessionLow !== null && previousSessionLow < otherPreviousLow;
+    const previousSessionCloseForBreakout = previousSessionLast?.close ?? null;
     const previousSessionBreakoutAvailable =
-      Number.isFinite(divergencePreviousSessionClose) &&
-      Number.isFinite(breakoutPriorSessionHigh) && Number.isFinite(breakoutPriorSessionLow) &&
-      Number.isFinite(breakoutPreviousSessionHigh) && Number.isFinite(breakoutPreviousSessionLow);
-    const previousSessionBullishBreakout = previousSessionBreakoutAvailable && divergencePreviousSessionClose > breakoutPriorSessionHigh;
-    const previousSessionBearishBreakout = previousSessionBreakoutAvailable && divergencePreviousSessionClose < breakoutPriorSessionLow;
-    const previousSessionBullishWickOnly = previousSessionBreakoutAvailable &&
-      breakoutPreviousSessionHigh > breakoutPriorSessionHigh && !previousSessionBullishBreakout;
-    const previousSessionBearishWickOnly = previousSessionBreakoutAvailable &&
-      breakoutPreviousSessionLow < breakoutPriorSessionLow && !previousSessionBearishBreakout;
+      Number.isFinite(previousSessionCloseForBreakout) && Number.isFinite(otherPreviousHigh) &&
+      Number.isFinite(otherPreviousLow) && Number.isFinite(previousSessionHigh) && Number.isFinite(previousSessionLow);
+    const previousSessionBullishBreakout = previousSessionBreakoutAvailable && previousSessionCloseForBreakout > otherPreviousHigh!;
+    const previousSessionBearishBreakout = previousSessionBreakoutAvailable && previousSessionCloseForBreakout < otherPreviousLow!;
+    const previousSessionBullishWickOnly = previousSessionBreakoutAvailable && otherPreviousHighCross && !previousSessionBullishBreakout;
+    const previousSessionBearishWickOnly = previousSessionBreakoutAvailable && otherPreviousLowCross && !previousSessionBearishBreakout;
     const previousSessionBreakout = {
       available: previousSessionBreakoutAvailable,
       bullish: previousSessionBullishBreakout,
@@ -4727,16 +4759,39 @@ for (const loaded of loadedTimeframes) {
       wickOnly: previousSessionBullishWickOnly || previousSessionBearishWickOnly,
       bullishWickOnly: previousSessionBullishWickOnly,
       bearishWickOnly: previousSessionBearishWickOnly,
-      signal: !previousSessionBreakoutAvailable ? 'N/A'
-        : previousSessionBullishBreakout ? 'BULLISH'
-        : previousSessionBearishBreakout ? 'BEARISH' : 'NONE',
-      previousSessionClose: Number.isFinite(divergencePreviousSessionClose) ? divergencePreviousSessionClose : null,
-      priorSessionHigh: breakoutPriorSessionHigh,
-      priorSessionLow: breakoutPriorSessionLow,
-      previousSessionHigh: breakoutPreviousSessionHigh,
-      previousSessionLow: breakoutPreviousSessionLow,
-      previousSessionTimestamp: divergencePreviousIndexed.at(-1)?.c.timestamp ?? null,
-      priorSessionTimestamp: divergencePriorIndexed.at(-1)?.c.timestamp ?? null
+      signal: !previousSessionBreakoutAvailable ? 'N/A' : previousSessionBullishBreakout ? 'BULLISH' : previousSessionBearishBreakout ? 'BEARISH' : 'NONE',
+      previousSessionClose: Number.isFinite(previousSessionCloseForBreakout) ? previousSessionCloseForBreakout : null,
+      priorSessionHigh: otherPreviousHigh, priorSessionLow: otherPreviousLow,
+      previousSessionHigh, previousSessionLow,
+      previousSessionTimestamp: previousSessionLast?.timestamp ?? null,
+      priorSessionTimestamp: otherPreviousSessionIndexed.at(-1)?.c.timestamp ?? null
+    };
+
+    // Developing current-session breakout vs the previous closed session.
+    // A close beyond the previous range is still DEVELOPING until this session ends.
+    const currentSessionHighForBreakout = currentSessionAllIndexed.length
+      ? Math.max(...currentSessionAllIndexed.map(({ c }) => c.high)) : null;
+    const currentSessionLowForBreakout = currentSessionAllIndexed.length
+      ? Math.min(...currentSessionAllIndexed.map(({ c }) => c.low)) : null;
+    const currentSessionCloseForBreakout = currentSessionLast?.close ?? null;
+    const currentSessionBreakoutAvailable = currentSessionAllIndexed.length > 0 &&
+      Number.isFinite(previousSessionHigh) && Number.isFinite(previousSessionLow) &&
+      Number.isFinite(currentSessionCloseForBreakout);
+    const currentBullishCloseCross = currentSessionAllIndexed.some(({ c }) => c.close > previousSessionHigh!);
+    const currentBearishCloseCross = currentSessionAllIndexed.some(({ c }) => c.close < previousSessionLow!);
+    const currentBullishWickCross = currentSessionHighForBreakout !== null && currentSessionHighForBreakout > previousSessionHigh!;
+    const currentBearishWickCross = currentSessionLowForBreakout !== null && currentSessionLowForBreakout < previousSessionLow!;
+    const currentSessionBreakout = {
+      available: currentSessionBreakoutAvailable,
+      bullish: currentSessionBreakoutAvailable && currentBullishCloseCross,
+      bearish: currentSessionBreakoutAvailable && currentBearishCloseCross,
+      wickOnly: currentSessionBreakoutAvailable && !currentBullishCloseCross && !currentBearishCloseCross && (currentBullishWickCross || currentBearishWickCross),
+      signal: !currentSessionBreakoutAvailable ? 'N/A' : currentBullishCloseCross ? 'BULLISH' : currentBearishCloseCross ? 'BEARISH' : (currentBullishWickCross || currentBearishWickCross) ? 'WICK' : 'NONE',
+      status: !currentSessionBreakoutAvailable ? 'N/A' : currentBullishCloseCross || currentBearishCloseCross ? 'DEVELOPING — NOT SESSION-CONFIRMED' : (currentBullishWickCross || currentBearishWickCross) ? 'WICK ONLY' : 'NO BREAKOUT',
+      currentSessionClose: Number.isFinite(currentSessionCloseForBreakout) ? currentSessionCloseForBreakout : null,
+      previousSessionHigh, previousSessionLow,
+      currentSessionHigh: currentSessionHighForBreakout, currentSessionLow: currentSessionLowForBreakout,
+      currentSessionTimestamp: currentSessionLast?.timestamp ?? null
     };
 
     const bullishBreakout = currentSessionHigh !== null && previousSessionHigh !== null
@@ -4899,6 +4954,7 @@ for (const loaded of loadedTimeframes) {
       bullishDivergence,
       previousSessionDivergence,
       previousSessionBreakout,
+      currentSessionBreakout,
       possibleReversal,
       confirmedReversal
     };
@@ -4914,6 +4970,7 @@ for (const loaded of loadedTimeframes) {
       bullishDivergence: { available: false, divergence: false, type: 'bullish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       previousSessionDivergence: { available: false, bearish: false, bullish: false, signal: 'N/A', previousSessionHigh: null, priorSessionHigh: null, previousSessionLow: null, priorSessionLow: null, previousSessionRSI: null, priorSessionRSI: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       previousSessionBreakout: { available: false, bearish: false, bullish: false, wickOnly: false, bullishWickOnly: false, bearishWickOnly: false, signal: 'N/A', previousSessionClose: null, priorSessionHigh: null, priorSessionLow: null, previousSessionHigh: null, previousSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
+      currentSessionBreakout: { available: false, bearish: false, bullish: false, wickOnly: false, signal: 'N/A', status: 'N/A', currentSessionClose: null, previousSessionHigh: null, previousSessionLow: null, currentSessionHigh: null, currentSessionLow: null, currentSessionTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
       confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
     };
@@ -7084,7 +7141,16 @@ latestRSI,
     {/* 🔎 Scanner Output Filters */}
     <div className="border border-gray-700 rounded-lg p-3 bg-gray-900">
       <p className="text-gray-400 mb-2 font-semibold">🔎 Table Filters</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+      <div className="space-y-2">
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>📊 RSI & Momentum</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [rsi14Filter, rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>RSI14</span>
           <select value={rsi14Filter} onChange={(e) => setRsi14Filter(e.target.value as typeof rsi14Filter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -7093,7 +7159,35 @@ latestRSI,
             <option value="below50">50 or below</option>
           </select>
         </label>
-
+        {([
+          ['15m', rsi14Change15mFilter, setRsi14Change15mFilter],
+          ['2H', rsi14Change2hFilter, setRsi14Change2hFilter],
+          ['4H', rsi14Change4hFilter, setRsi14Change4hFilter],
+          ['1D', rsi14Change1dFilter, setRsi14Change1dFilter],
+          ['1M', rsi14Change1MFilter, setRsi14Change1MFilter]
+        ] as const).map(([tf, value, setter]) => (
+          <label key={`rsi14-change-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
+            <span>{tf} RSI14 Weakening / Strengthening</span>
+            <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+              <option value="all">All results</option>
+              <option value="weakening">RSI14 Weakening</option>
+              <option value="strengthening">RSI14 Strengthening</option>
+              <option value="unchanged">Unchanged</option>
+              <option value="na">N/A — no live RSI data</option>
+            </select>
+          </label>
+        ))}
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>📈 EMA & Price Structure</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [touchedEMA100Filter, touchedEMA100PreviousFilter, touchedEMA200Filter, touchedEMA200PreviousFilter, ema70200CrossFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>Touched EMA100 (08:00–08:00 PH)</span>
           <select value={touchedEMA100Filter} onChange={(e) => setTouchedEMA100Filter(e.target.value as typeof touchedEMA100Filter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -7139,7 +7233,17 @@ latestRSI,
             <option value="no">No Cross</option>
           </select>
         </label>
-
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>🧭 Trend & Multi-Timeframe Alignment</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [mtfAlignmentFilter, dailyTrendDirectionFilter, mtfTrendDirectionFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>MTF Alignment (15m / 2H / 4H / 1D / 1M)</span>
           <select value={mtfAlignmentFilter} onChange={(e) => setMtfAlignmentFilter(e.target.value as typeof mtfAlignmentFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -7174,7 +7278,17 @@ latestRSI,
             <option value="na">N/A — Incomplete trend data</option>
           </select>
         </label>
-
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>🔎 Divergence</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter, dailyBullishDivergenceFilter, dailyBearishDivergenceFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {([
           ['15m', previousDivergence15mFilter, setPreviousDivergence15mFilter],
           ['2H', previousDivergence2hFilter, setPreviousDivergence2hFilter],
@@ -7194,26 +7308,6 @@ latestRSI,
             </select>
           </label>
         ))}
-
-        {([
-          ['15m', previousBreakout15mFilter, setPreviousBreakout15mFilter],
-          ['2H', previousBreakout2hFilter, setPreviousBreakout2hFilter],
-          ['4H', previousBreakout4hFilter, setPreviousBreakout4hFilter],
-          ['1D', previousBreakout1dFilter, setPreviousBreakout1dFilter],
-          ['1M', previousBreakout1MFilter, setPreviousBreakout1MFilter]
-        ] as const).map(([tf, value, setter]) => (
-          <label key={`previous-breakout-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
-            <span>{tf} Previous Closed Session Breakout</span>
-            <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
-              <option value="all">All results</option>
-              <option value="bullish">Confirmed bullish breakout</option>
-              <option value="bearish">Confirmed bearish breakout</option>
-              <option value="none">No confirmed breakout</option>
-              <option value="na">N/A — insufficient data</option>
-            </select>
-          </label>
-        ))}
-
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>1D Bullish Divergence</span>
           <select value={dailyBullishDivergenceFilter} onChange={(e) => setDailyBullishDivergenceFilter(e.target.value as typeof dailyBullishDivergenceFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -7233,26 +7327,72 @@ latestRSI,
             <option value="na">N/A — insufficient 1D data</option>
           </select>
         </label>
-
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>🚦 Previous vs Other Previous Session (Confirmed)</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {([
-          ['15m', rsi14Change15mFilter, setRsi14Change15mFilter],
-          ['2H', rsi14Change2hFilter, setRsi14Change2hFilter],
-          ['4H', rsi14Change4hFilter, setRsi14Change4hFilter],
-          ['1D', rsi14Change1dFilter, setRsi14Change1dFilter],
-          ['1M', rsi14Change1MFilter, setRsi14Change1MFilter]
+          ['15m', previousBreakout15mFilter, setPreviousBreakout15mFilter],
+          ['2H', previousBreakout2hFilter, setPreviousBreakout2hFilter],
+          ['4H', previousBreakout4hFilter, setPreviousBreakout4hFilter],
+          ['1D', previousBreakout1dFilter, setPreviousBreakout1dFilter],
+          ['1M', previousBreakout1MFilter, setPreviousBreakout1MFilter]
         ] as const).map(([tf, value, setter]) => (
-          <label key={`rsi14-change-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
-            <span>{tf} RSI14 Weakening / Strengthening</span>
+          <label key={`previous-breakout-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
+            <span>{tf} Previous Closed vs Other Previous</span>
             <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
               <option value="all">All results</option>
-              <option value="weakening">RSI14 Weakening</option>
-              <option value="strengthening">RSI14 Strengthening</option>
-              <option value="unchanged">Unchanged</option>
-              <option value="na">N/A — no live RSI data</option>
+              <option value="bullish">Confirmed bullish breakout</option>
+              <option value="bearish">Confirmed bearish breakout</option>
+              <option value="none">No confirmed breakout</option>
+              <option value="na">N/A — insufficient data</option>
             </select>
           </label>
         ))}
-
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>⏳ Current Session Breakout (Developing)</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { [currentBreakout15mFilter, currentBreakout2hFilter, currentBreakout4hFilter, currentBreakout1dFilter, currentBreakout1MFilter].filter(v => v !== 'all').length } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <p className="mt-2 text-[11px] text-gray-400">15m, 2H, 4H and 1D use Philippine 08:00–08:00 sessions. 1M uses calendar-month candles because monthly candles cannot be split into daily sessions.</p>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {([
+          ['15m', currentBreakout15mFilter, setCurrentBreakout15mFilter],
+          ['2H', currentBreakout2hFilter, setCurrentBreakout2hFilter],
+          ['4H', currentBreakout4hFilter, setCurrentBreakout4hFilter],
+          ['1D', currentBreakout1dFilter, setCurrentBreakout1dFilter],
+          ['1M', currentBreakout1MFilter, setCurrentBreakout1MFilter]
+        ] as const).map(([tf, value, setter]) => (
+          <label key={`current-breakout-filter-${tf}`} className="flex flex-col gap-1 text-xs text-gray-300">
+            <span>{tf} Current vs Previous Session</span>
+            <select value={value} onChange={(e) => setter(e.target.value as typeof value)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+              <option value="all">All results</option><option value="bullish">Bullish developing breakout</option><option value="bearish">Bearish developing breakout</option><option value="wick">Wick-only crossing</option><option value="none">No breakout</option><option value="na">N/A — insufficient data</option>
+            </select>
+          </label>
+        ))}
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>💰 Funding</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              { fundingRateFilter !== 'all' ? 1 : 0 } active
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-gray-300">
           <span>Funding Rate</span>
           <select value={fundingRateFilter} onChange={(e) => setFundingRateFilter(e.target.value as typeof fundingRateFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
@@ -7262,14 +7402,18 @@ latestRSI,
             <option value="neutral">Neutral — zero rate</option>
           </select>
         </label>
+          </div>
+        </details>
       </div>
     </div>
 
     {/* Market category filter: local symbol mapping, no network requests. */}
-    <div className="border border-violet-800 rounded-lg p-3 bg-gray-900">
-      <label htmlFor="market-category-filter" className="block text-violet-300 mb-2 font-semibold">
-        🧭 Market Category
-      </label>
+    <details className="border border-violet-800 rounded-lg p-3 bg-gray-900">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-violet-300">
+        <span>🧭 Market Category Filter</span>
+        <span className="text-xs font-normal text-gray-400">{marketCategoryFilter !== 'all' ? 1 : 0} active</span>
+      </summary>
+      <div className="pt-3">
       <div className="flex flex-wrap items-center gap-2">
         <select
           id="market-category-filter"
@@ -7289,7 +7433,8 @@ latestRSI,
       <p className="mt-1 text-xs text-gray-500">
         Primary category is assigned by an explicit local symbol map. Unmapped contracts remain Other / Unclassified; no extra API requests are used.
       </p>
-    </div>
+      </div>
+    </details>
 
     {/* 🔴 Clear Button */}
     <div>
@@ -7321,6 +7466,16 @@ latestRSI,
           setPreviousDivergence4hFilter('all');
           setPreviousDivergence1dFilter('all');
           setPreviousDivergence1MFilter('all');
+          setPreviousBreakout15mFilter('all');
+          setPreviousBreakout2hFilter('all');
+          setPreviousBreakout4hFilter('all');
+          setPreviousBreakout1dFilter('all');
+          setPreviousBreakout1MFilter('all');
+          setCurrentBreakout15mFilter('all');
+          setCurrentBreakout2hFilter('all');
+          setCurrentBreakout4hFilter('all');
+          setCurrentBreakout1dFilter('all');
+          setCurrentBreakout1MFilter('all');
           setDailyBullishDivergenceFilter('all');
           setDailyBearishDivergenceFilter('all');
           setRsi14Change15mFilter('all');
@@ -7965,11 +8120,22 @@ latestRSI,
                 {item.previousSessionBreakout?.available && (
                   <div className="text-[10px] text-gray-400">
                     Previous session close: {Number(item.previousSessionBreakout.previousSessionClose).toPrecision(7)}
-                    {' | '}Prior high: {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)}
-                    {' | '}Prior low: {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)}
+                    {' | '}Other previous high: {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)}
+                    {' | '}Other previous low: {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)}
                     {item.previousSessionBreakout.wickOnly && (
                       <span className="text-amber-300">{' | '}WICK-ONLY (no confirmed close)</span>
                     )}
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-gray-400">Current vs Previous Session (Developing)</span>
+                  <strong className={item.currentSessionBreakout?.signal === 'BULLISH' ? 'text-green-400' : item.currentSessionBreakout?.signal === 'BEARISH' ? 'text-red-400' : item.currentSessionBreakout?.signal === 'WICK' ? 'text-amber-300' : 'text-gray-500'}>
+                    {item.currentSessionBreakout?.signal ?? 'N/A'}
+                  </strong>
+                </div>
+                {item.currentSessionBreakout?.available && (
+                  <div className="text-[10px] text-gray-400">
+                    {item.currentSessionBreakout.status} {' | '}Current high/low: {Number(item.currentSessionBreakout.currentSessionHigh).toPrecision(7)} / {Number(item.currentSessionBreakout.currentSessionLow).toPrecision(7)} {' | '}Previous high/low: {Number(item.currentSessionBreakout.previousSessionHigh).toPrecision(7)} / {Number(item.currentSessionBreakout.previousSessionLow).toPrecision(7)}
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
