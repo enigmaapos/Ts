@@ -7898,6 +7898,7 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">Today PH (%)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Condition</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Breakout Status</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">Previous Session Extreme Breakout ({timeframe.toUpperCase()})</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Accumulation (15m / 1h / 4h)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m — PH Session</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Possible Pullback</th>
@@ -8309,6 +8310,46 @@ latestRSI,
             </td>
             <td className="px-2 py-2 text-center whitespace-nowrap">
               {(() => { const status = getFoundationBreakoutStatus(s); const color = status === 'BULLISH BREAKOUT' ? 'text-green-400' : status === 'BEARISH BREAKDOWN' ? 'text-red-400' : 'text-gray-400'; return <span className={`font-semibold ${color}`}>{status}</span>; })()}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[190px]">
+              {(() => {
+                // Historical extreme breakout: previous completed session versus
+                // the immediately preceding completed session. Wicks (high/low),
+                // not closes, determine the result. Reuse the already-computed MTF
+                // object; do not request or recalculate candle data in the UI.
+                const previous = s.multiTimeframeAlignment?.[timeframe]?.previousSessionBreakout;
+                if (!previous || previous.available !== true) {
+                  return <div className="font-semibold text-gray-500">N/A — incomplete session data</div>;
+                }
+                const status = previous.signal || 'N/A';
+                const statusClass = status === 'BULLISH' ? 'text-green-400'
+                  : status === 'BEARISH' ? 'text-red-400'
+                  : status === 'BOTH' ? 'text-yellow-300'
+                  : status === 'NONE' ? 'text-gray-300' : 'text-gray-500';
+                const fmt = (value: unknown) => {
+                  if (value === null || value === undefined || value === '') return 'N/A';
+                  const n = Number(value);
+                  return Number.isFinite(n) ? n.toPrecision(7) : 'N/A';
+                };
+                return (
+                  <div className="flex flex-col gap-1 leading-tight">
+                    <strong className={statusClass}>
+                      {status === 'NONE' ? 'NO BREAKOUT' : status === 'N/A' ? 'N/A' : `${status} BREAKOUT`}
+                    </strong>
+                    <span className="text-[10px] text-gray-300">
+                      High: {fmt(previous.previousSessionHigh)} vs {fmt(previous.priorSessionHigh)}
+                      {' · '}{previous.bullish ? 'BROKE' : 'NO BREAK'}
+                    </span>
+                    <span className="text-[10px] text-gray-300">
+                      Low: {fmt(previous.previousSessionLow)} vs {fmt(previous.priorSessionLow)}
+                      {' · '}{previous.bearish ? 'BROKE' : 'NO BREAK'}
+                    </span>
+                    <span className="text-[9px] text-gray-500">
+                      Compares completed session extremes (wicks), not closing prices
+                    </span>
+                  </div>
+                );
+              })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[175px]">
               {(() => {
