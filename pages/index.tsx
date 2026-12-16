@@ -1185,6 +1185,119 @@ const blacklist = [
 
 type Candle = { timestamp: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number; rsi?: number; volumeColor?: 'green' | 'red' | 'neutral' };
 
+type DailyBoxBaseResult = {
+  available: boolean;
+  status: string;
+  direction: 'BULLISH' | 'BEARISH' | 'NONE';
+  boxHigh: number | null;
+  boxLow: number | null;
+  rangePercent: number | null;
+  candleCount: number;
+  highCandleTime: number | null;
+  highCandleCloseTime: number | null;
+  lowCandleTime: number | null;
+  lowCandleCloseTime: number | null;
+  breakoutCloseCount: number;
+  retest: boolean;
+  recentPrice: number | null;
+  priceLocation: 'ABOVE BOX HIGH' | 'BELOW BOX LOW' | 'INSIDE BOX' | 'N/A';
+};
+
+function calculateDailyBoxBase(candles: Candle[], now = Date.now()): DailyBoxBaseResult {
+  const unavailable: DailyBoxBaseResult = {
+    available: false, status: 'INSUFFICIENT 1D DATA', direction: 'NONE',
+    boxHigh: null, boxLow: null, rangePercent: null, candleCount: 0,
+    highCandleTime: null, highCandleCloseTime: null,
+    lowCandleTime: null, lowCandleCloseTime: null, breakoutCloseCount: 0,
+    retest: false, recentPrice: null, priceLocation: 'N/A'
+  };
+  // Binance 1D candles are UTC calendar days. Ignore the still-forming daily candle.
+  const completed = candles.filter(c =>
+    Number.isFinite(c.timestamp) && Number.isFinite(c.closeTime) &&
+    c.closeTime <= now && [c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) &&
+    c.high >= c.low && c.low > 0
+  );
+  if (completed.length < 12) return unavailable;
+
+  const recent = completed.slice(-80);
+  const maxWindow = Math.min(12, recent.length - 2);
+  let best: { start: number; end: number; high: number; low: number; score: number } | null = null;
+
+  // Search compact completed-candle ranges; require at least two distinct touches
+  // near both boundaries to avoid treating a single spike as a valid box.
+  for (let length = 4; length <= maxWindow; length++) {
+    for (let end = 3; end < recent.length; end++) {
+      const start = end - length + 1;
+      if (start < 0 || end >= recent.length - 1 || recent.length - 1 - end > 12) continue;
+      let high = -Infinity, low = Infinity;
+      for (let i = start; i <= end; i++) {
+        high = Math.max(high, recent[i].high);
+        low = Math.min(low, recent[i].low);
+      }
+      if (!(high > low && low > 0)) continue;
+      const rangePercent = ((high - low) / low) * 100;
+      if (rangePercent > 20) continue;
+      const tolerance = (high - low) * 0.12;
+      let highTouches = 0, lowTouches = 0;
+      for (let i = start; i <= end; i++) {
+        if (Math.abs(recent[i].high - high) <= tolerance) highTouches++;
+        if (Math.abs(recent[i].low - low) <= tolerance) lowTouches++;
+      }
+      if (highTouches < 2 || lowTouches < 2) continue;
+      const score = (highTouches + lowTouches) * 10 - rangePercent * 0.35 +
+        (end / recent.length) * 8 + Math.min(length, 8);
+      if (!best || score > best.score || (score === best.score && end > best.end)) {
+        best = { start, end, high, low, score };
+      }
+    }
+  }
+  if (!best) return { ...unavailable, available: true, status: 'NO VALID BOX BASE' };
+
+  const boxCandles = recent.slice(best.start, best.end + 1);
+  const highCandle = boxCandles.find(c => c.high === best!.high) ?? null;
+  const lowCandle = boxCandles.find(c => c.low === best!.low) ?? null;
+  const afterBox = recent.slice(best.end + 1);
+  const breakoutIndex = afterBox.findIndex(c => c.close > best!.high || c.close < best!.low);
+  const breakoutCandle = breakoutIndex >= 0 ? afterBox[breakoutIndex] : null;
+  const direction: 'BULLISH' | 'BEARISH' | 'NONE' = !breakoutCandle ? 'NONE'
+    : breakoutCandle.close > best.high ? 'BULLISH' : 'BEARISH';
+  const breakoutCloseCount = breakoutCandle
+    ? afterBox.slice(breakoutIndex + 1).filter(c =>
+        direction === 'BULLISH' ? c.close > best!.high : c.close < best!.low
+      ).length
+    : 0;
+  const confirmed = Boolean(breakoutCandle && breakoutCloseCount >= 2);
+  const retest = Boolean(breakoutCandle && afterBox.slice(breakoutIndex + 1).some(c =>
+    direction === 'BULLISH'
+      ? c.low <= best!.high * 1.01 && c.close > best!.high
+      : c.high >= best!.low * 0.99 && c.close < best!.low
+  ));
+  const range = best.high - best.low;
+  const latestClose = recent[recent.length - 1]?.close ?? null;
+  const expansion = Boolean(breakoutCandle && latestClose !== null &&
+    (direction === 'BULLISH'
+      ? latestClose >= best.high + range * 0.5
+      : latestClose <= best.low - range * 0.5));
+  const status = !breakoutCandle ? 'BOX FOUND — NO BREAKOUT'
+    : expansion && confirmed ? ` ${direction} BREAKOUT + EXPANSION CONFIRMED`.trim()
+    : confirmed ? `${direction} ${direction === 'BULLISH' ? 'BREAKOUT' : 'BREAKDOWN'} CONFIRMED`
+    : `${direction} ${direction === 'BULLISH' ? 'BREAKOUT' : 'BREAKDOWN'} DEVELOPING`;
+  const price = latestClose;
+  const rangePercent = (range / best.low) * 100;
+  return {
+    available: true, status, direction, boxHigh: best.high, boxLow: best.low,
+    rangePercent, candleCount: boxCandles.length,
+    highCandleTime: highCandle?.timestamp ?? null,
+    highCandleCloseTime: highCandle?.closeTime ?? null,
+    lowCandleTime: lowCandle?.timestamp ?? null,
+    lowCandleCloseTime: lowCandle?.closeTime ?? null,
+    breakoutCloseCount, retest, recentPrice: price,
+    priceLocation: price === null ? 'N/A' : price > best.high ? 'ABOVE BOX HIGH'
+      : price < best.low ? 'BELOW BOX LOW' : 'INSIDE BOX'
+  };
+}
+
+
 type SRLevelCandidate = { price: number; source: string; weight: number; side: 'support' | 'resistance'; timestamp?: number; index?: number; reactionConfirmed?: boolean };
 
 function buildCombined4HLevels(args: {
@@ -2253,6 +2366,7 @@ const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
+const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'inside' | 'above' | 'below' | 'none' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2454,6 +2568,19 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     (coinListView === 'not-favorites' && !isFavorite);
   if (!matchesSearch || !matchesFavoriteView) return false;
   if (marketCategoryFilter !== 'all' && getMarketCategory(s.symbol) !== marketCategoryFilter) return false;
+  const dailyBox = s.dailyBoxBase;
+  if (dailyBoxBaseFilter !== 'all') {
+    if (dailyBoxBaseFilter === 'na' && dailyBox?.available !== false) return false;
+    if (dailyBoxBaseFilter === 'found' && !(dailyBox?.available && dailyBox.boxHigh !== null)) return false;
+    if (dailyBoxBaseFilter === 'bullish' && dailyBox?.direction !== 'BULLISH') return false;
+    if (dailyBoxBaseFilter === 'bearish' && dailyBox?.direction !== 'BEARISH') return false;
+    if (dailyBoxBaseFilter === 'confirmed' && !(dailyBox?.status?.includes('CONFIRMED'))) return false;
+    if (dailyBoxBaseFilter === 'expansion' && !(dailyBox?.status?.includes('EXPANSION'))) return false;
+    if (dailyBoxBaseFilter === 'inside' && dailyBox?.priceLocation !== 'INSIDE BOX') return false;
+    if (dailyBoxBaseFilter === 'above' && dailyBox?.priceLocation !== 'ABOVE BOX HIGH') return false;
+    if (dailyBoxBaseFilter === 'below' && dailyBox?.priceLocation !== 'BELOW BOX LOW') return false;
+    if (dailyBoxBaseFilter === 'none' && !(dailyBox?.available && dailyBox.boxHigh === null)) return false;
+  }
 
   // Multi-timeframe filters use each timeframe's own Main Trend and its own
   // Position Signal alignment. Incomplete data is never counted as aligned.
@@ -2732,7 +2859,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -4326,6 +4453,23 @@ const loadedTimeframes = await Promise.all(requestedTimeframes.map(async (tf) =>
     return { tf, tfCandles: [] as Candle[], error: err?.message || 'Data unavailable' };
   }
 }));
+
+// Daily Box Base reuses the 1D candles already downloaded for MTF analysis.
+// This is local CPU work only; it does not issue another Binance request.
+const dailyBoxBaseLoaded = loadedTimeframes.find(x => x.tf === '1d');
+const dailyBoxBaseCalculated = dailyBoxBaseLoaded && !dailyBoxBaseLoaded.error
+  ? calculateDailyBoxBase(dailyBoxBaseLoaded.tfCandles)
+  : calculateDailyBoxBase([]);
+const dailyBoxLivePrice = Number.isFinite(currentPrice) && currentPrice > 0
+  ? currentPrice : dailyBoxBaseCalculated.recentPrice;
+const dailyBoxBase = {
+  ...dailyBoxBaseCalculated,
+  recentPrice: dailyBoxLivePrice,
+  priceLocation: dailyBoxLivePrice === null ? 'N/A'
+    : dailyBoxBaseCalculated.boxHigh === null || dailyBoxBaseCalculated.boxLow === null ? 'N/A'
+    : dailyBoxLivePrice > dailyBoxBaseCalculated.boxHigh ? 'ABOVE BOX HIGH'
+    : dailyBoxLivePrice < dailyBoxBaseCalculated.boxLow ? 'BELOW BOX LOW' : 'INSIDE BOX'
+};
 
 // 08:00 PH references use Binance 15m candles (UTC timestamps):
 // Previous close = today's completed 07:45–08:00 PH candle.
@@ -6168,6 +6312,7 @@ opens,
   divergenceFromLevelCount: summaryCounts.divergenceFromLevelCount,
 mainTrend,
   multiTimeframeAlignment,
+  dailyBoxBase,
   accumulation,
   fourHourSupportResistance,
   strict15MRejection,
@@ -7513,6 +7658,35 @@ latestRSI,
       </div>
     </details>
 
+    {/* Daily Box Base filter — local filtering only; no Binance requests. */}
+    <details className="border border-cyan-800 rounded-lg p-3 bg-gray-900">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-cyan-300">
+        <span>📦 1D Box Base Filter</span>
+        <span className="text-xs font-normal text-gray-400">{dailyBoxBaseFilter !== 'all' ? '1 active' : '0 active'}</span>
+      </summary>
+      <div className="pt-3 flex flex-wrap items-center gap-2">
+        <select
+          value={dailyBoxBaseFilter}
+          onChange={(event) => { setDailyBoxBaseFilter(event.target.value as typeof dailyBoxBaseFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-cyan-700 bg-gray-800 px-3 py-2 text-sm text-white"
+          aria-label="Filter main scanner by daily Box Base"
+        >
+          <option value="all">All 1D Box Base states</option>
+          <option value="found">Valid Box Base found</option>
+          <option value="bullish">Bullish breakout direction</option>
+          <option value="bearish">Bearish breakdown direction</option>
+          <option value="confirmed">Confirmed breakout / breakdown</option>
+          <option value="expansion">Expansion detected</option>
+          <option value="inside">Recent daily close inside box</option>
+          <option value="above">Recent daily close above box high</option>
+          <option value="below">Recent daily close below box low</option>
+          <option value="none">No valid Box Base</option>
+          <option value="na">1D data unavailable</option>
+        </select>
+        <span className="text-xs text-gray-400">Filters existing scanner results locally; changing this filter does not start a scan.</span>
+      </div>
+    </details>
+
     {/* 🔴 Clear Button */}
     <div>
       <button
@@ -7525,6 +7699,7 @@ latestRSI,
           setPriceChange24hFilter('all');
           setMsiFilter('all');
           setMarketCategoryFilter('all');
+          setDailyBoxBaseFilter('all');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
@@ -8030,6 +8205,7 @@ latestRSI,
       <tr>
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Category</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">1D Box Base</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">MSI</th>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
@@ -8315,6 +8491,36 @@ latestRSI,
                 : getMarketCategory(s.symbol) === 'DeFi' ? 'bg-cyan-900/50 text-cyan-300'
                 : 'bg-violet-900/50 text-violet-300'
               }`}>{getMarketCategory(s.symbol)}</span>
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[230px] border-b border-gray-700">
+              {(() => {
+                const b = s.dailyBoxBase;
+                if (!b?.available) return <div className="text-gray-500">1D DATA UNAVAILABLE</div>;
+                if (b.boxHigh === null || b.boxLow === null) {
+                  return <div className="flex flex-col gap-1 leading-tight">
+                    <strong className="text-gray-400">{b.status}</strong>
+                    <span className="text-[9px] text-gray-500">No qualifying daily consolidation range</span>
+                  </div>;
+                }
+                const color = b.direction === 'BULLISH' ? 'text-green-400'
+                  : b.direction === 'BEARISH' ? 'text-red-400' : 'text-yellow-300';
+                const fmtTime = (value: number | null) => value
+                  ? new Date(value).toLocaleString('en-PH', {
+                      timeZone: 'Asia/Manila', year: 'numeric', month: 'short',
+                      day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+                    }) + ' PH'
+                  : 'N/A';
+                return <div className="flex flex-col gap-1 leading-tight">
+                  <strong className={color}>{b.status}</strong>
+                  <span className="text-white tabular-nums">High: {Number(b.boxHigh).toPrecision(8)}</span>
+                  <span className="text-[9px] text-gray-400">High candle: {fmtTime(b.highCandleTime)} – {fmtTime(b.highCandleCloseTime)}</span>
+                  <span className="text-white tabular-nums">Low: {Number(b.boxLow).toPrecision(8)}</span>
+                  <span className="text-[9px] text-gray-400">Low candle: {fmtTime(b.lowCandleTime)} – {fmtTime(b.lowCandleCloseTime)}</span>
+                  <span className="text-[9px] text-gray-400">Range: {Number(b.rangePercent).toFixed(2)}% · {b.candleCount} candles</span>
+                  <span className="text-[9px] text-gray-300">Live: {b.recentPrice !== null ? Number(b.recentPrice).toPrecision(8) : 'N/A'} · {b.priceLocation}</span>
+                  <span className="text-[9px] text-gray-400">Closes beyond box: {b.breakoutCloseCount} · Retest: {b.retest ? 'YES' : 'NO'}</span>
+                </div>;
+              })()}
             </td>
             <td className="px-3 py-2 text-center align-middle">
               {(() => {
