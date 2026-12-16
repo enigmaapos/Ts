@@ -2265,6 +2265,8 @@ const [previousBreakout2hFilter, setPreviousBreakout2hFilter] = useState<'all' |
 const [previousBreakout4hFilter, setPreviousBreakout4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
 const [previousBreakout1dFilter, setPreviousBreakout1dFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
 const [previousBreakout1MFilter, setPreviousBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
+// This filter is intentionally exclusive to the live/current 1M monthly candle.
+const [currentMonthlyBreakout1MFilter, setCurrentMonthlyBreakout1MFilter] = useState<'all' | 'bullish' | 'bearish' | 'both' | 'none' | 'na'>('all');
 const [rsi14Change15mFilter, setRsi14Change15mFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change2hFilter, setRsi14Change2hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
 const [rsi14Change4hFilter, setRsi14Change4hFilter] = useState<'all' | 'weakening' | 'strengthening' | 'unchanged' | 'na'>('all');
@@ -2507,6 +2509,17 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     }
   }
 
+  // This filter is exclusive to the current, still-forming Binance 1M candle.
+  if (currentMonthlyBreakout1MFilter !== 'all') {
+    const currentMonthlyBreakout = mtf?.['1M']?.currentMonthlyExtremeBreakout;
+    if (currentMonthlyBreakout1MFilter === 'na') {
+      if (currentMonthlyBreakout?.available === true) return false;
+    } else if (currentMonthlyBreakout?.available !== true ||
+      currentMonthlyBreakout.signal !== currentMonthlyBreakout1MFilter.toUpperCase()) {
+      return false;
+    }
+  }
+
   // Dedicated 1D divergence filters always read the daily timeframe result,
   // independent of the main scanner timeframe and generic divergence filters.
   const dailyBullishDivergence = mtf?.['1d']?.bullishDivergence;
@@ -2718,7 +2731,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   signals, searchTerm, favorites, coinListView, coinMsiBySymbol, marketCategoryFilter,
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-  previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter,
+  previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
   dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
@@ -2946,7 +2959,7 @@ useEffect(() => {
     ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
-  previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter,
+  previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
     dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
@@ -4821,6 +4834,44 @@ for (const loaded of loadedTimeframes) {
       priorSessionTimestamp: otherPreviousSessionIndexed.at(-1)?.c.timestamp ?? null
     };
 
+    // 1M-only live breakout: compare the currently forming Binance monthly
+    // candle's running wick extremes against the previous completed monthly
+    // candle. Do not use completedIndexed here because that intentionally
+    // excludes the open month. Do not synthesize monthly values from lower TFs.
+    const currentMonthlyCandle = tf === '1M'
+      ? tfCandles.find(c => c.timestamp === tfSession.sessionStart &&
+          Number.isFinite(c.timestamp) && c.timestamp <= nowMs &&
+          Number.isFinite(c.high) && Number.isFinite(c.low) &&
+          c.high > 0 && c.low > 0 && c.high >= c.low)
+      : undefined;
+    const currentMonthlyHigh = currentMonthlyCandle?.high ?? null;
+    const currentMonthlyLow = currentMonthlyCandle?.low ?? null;
+    const currentMonthlyBreakoutAvailable = tf === '1M' &&
+      currentMonthlyCandle !== undefined &&
+      Number.isFinite(previousSessionHigh) && Number.isFinite(previousSessionLow);
+    const currentMonthlyHighBreakout = currentMonthlyBreakoutAvailable &&
+      currentMonthlyHigh! > previousSessionHigh!;
+    const currentMonthlyLowBreakout = currentMonthlyBreakoutAvailable &&
+      currentMonthlyLow! < previousSessionLow!;
+    const currentMonthlyExtremeBreakout = {
+      available: currentMonthlyBreakoutAvailable,
+      bullish: currentMonthlyHighBreakout,
+      bearish: currentMonthlyLowBreakout,
+      highBreakout: currentMonthlyHighBreakout,
+      lowBreakout: currentMonthlyLowBreakout,
+      both: currentMonthlyHighBreakout && currentMonthlyLowBreakout,
+      signal: !currentMonthlyBreakoutAvailable ? 'N/A'
+        : currentMonthlyHighBreakout && currentMonthlyLowBreakout ? 'BOTH'
+        : currentMonthlyHighBreakout ? 'BULLISH'
+        : currentMonthlyLowBreakout ? 'BEARISH' : 'NONE',
+      currentMonthHigh: currentMonthlyHigh,
+      currentMonthLow: currentMonthlyLow,
+      previousMonthHigh: previousSessionHigh,
+      previousMonthLow: previousSessionLow,
+      currentMonthTimestamp: currentMonthlyCandle?.timestamp ?? null,
+      previousMonthTimestamp: previousSessionIndexed.at(-1)?.c.timestamp ?? null
+    };
+
     const bullishBreakout = currentSessionHigh !== null && previousSessionHigh !== null
       ? currentSessionHigh > previousSessionHigh : null;
     const bearishBreakout = currentSessionLow !== null && previousSessionLow !== null
@@ -4981,6 +5032,7 @@ for (const loaded of loadedTimeframes) {
       bullishDivergence,
       previousSessionDivergence,
       previousSessionBreakout,
+      currentMonthlyExtremeBreakout,
       possibleReversal,
       confirmedReversal
     };
@@ -4996,6 +5048,7 @@ for (const loaded of loadedTimeframes) {
       bullishDivergence: { available: false, divergence: false, type: 'bullish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       previousSessionDivergence: { available: false, bearish: false, bullish: false, signal: 'N/A', previousSessionHigh: null, priorSessionHigh: null, previousSessionLow: null, priorSessionLow: null, previousSessionRSI: null, priorSessionRSI: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       previousSessionBreakout: { available: false, bearish: false, bullish: false, highBreakout: false, lowBreakout: false, both: false, signal: 'N/A', previousSessionHigh: null, previousSessionLow: null, priorSessionHigh: null, priorSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
+      currentMonthlyExtremeBreakout: { available: false, bearish: false, bullish: false, highBreakout: false, lowBreakout: false, both: false, signal: 'N/A', currentMonthHigh: null, currentMonthLow: null, previousMonthHigh: null, previousMonthLow: null, currentMonthTimestamp: null, previousMonthTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
       confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
     };
@@ -7387,6 +7440,29 @@ latestRSI,
         </details>
         <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
+            <span>🌙 1M Current Monthly Extreme Breakout</span>
+            <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
+              {currentMonthlyBreakout1MFilter !== 'all' ? '1 active' : '0 active'}
+              <span className="transition-transform group-open:rotate-180">⌄</span>
+            </span>
+          </summary>
+          <p className="mt-2 text-[11px] text-gray-400">Uses only the current, still-forming Binance 1M candle. Its running HIGH is compared with the previous completed month's HIGH; its running LOW is compared with the previous completed month's LOW. Wick-based; updates as the monthly candle develops. This filter does not affect 15m, 2H, 4H, 1D or the previous-month breakout.</p>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-xs text-gray-300">
+              <span>1M Current Month vs Previous Month</span>
+              <select value={currentMonthlyBreakout1MFilter} onChange={(e) => setCurrentMonthlyBreakout1MFilter(e.target.value as typeof currentMonthlyBreakout1MFilter)} className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">
+                <option value="all">All results</option>
+                <option value="bullish">Bullish — current high broke previous high</option>
+                <option value="bearish">Bearish — current low broke previous low</option>
+                <option value="both">Both high and low broken</option>
+                <option value="none">No breakout</option>
+                <option value="na">N/A — monthly candle data unavailable</option>
+              </select>
+            </label>
+          </div>
+        </details>
+        <details className="group rounded-lg border border-gray-700 bg-gray-950/60 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-gray-200">
             <span>💰 Funding</span>
             <span className="flex items-center gap-2 text-xs font-normal text-gray-400">
               { fundingRateFilter !== 'all' ? 1 : 0 } active
@@ -7472,6 +7548,7 @@ latestRSI,
           setPreviousBreakout4hFilter('all');
           setPreviousBreakout1dFilter('all');
           setPreviousBreakout1MFilter('all');
+          setCurrentMonthlyBreakout1MFilter('all');
           setDailyBullishDivergenceFilter('all');
           setDailyBearishDivergenceFilter('all');
           setRsi14Change15mFilter('all');
@@ -7966,6 +8043,7 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Condition</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Breakout Status</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Previous Session Extreme Breakout ({timeframe.toUpperCase()})</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">1M Current Monthly Extreme Breakout</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">Accumulation (15m / 1h / 4h)</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m — PH Session</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">15m Possible Pullback</th>
@@ -8131,6 +8209,29 @@ latestRSI,
                         {' '}({Number(item.previousSessionBreakout.previousSessionLow).toPrecision(7)} vs {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)})
                       </span>
                     </div>
+                  </div>
+                )}
+                {tf === '1M' && (
+                  <div className="mt-2 rounded border border-indigo-700/60 bg-indigo-950/20 p-2">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-indigo-200">Current Monthly Extreme Breakout</span>
+                      <strong className={
+                        item.currentMonthlyExtremeBreakout?.signal === 'BULLISH' ? 'text-green-400' :
+                        item.currentMonthlyExtremeBreakout?.signal === 'BEARISH' ? 'text-red-400' :
+                        item.currentMonthlyExtremeBreakout?.signal === 'BOTH' ? 'text-yellow-300' : 'text-gray-500'
+                      }>
+                        {item.currentMonthlyExtremeBreakout?.available === true
+                          ? item.currentMonthlyExtremeBreakout.signal === 'NONE' ? 'NO BREAKOUT' : `${item.currentMonthlyExtremeBreakout.signal} BREAKOUT`
+                          : 'N/A — current monthly candle unavailable'}
+                      </strong>
+                    </div>
+                    {item.currentMonthlyExtremeBreakout?.available === true && (
+                      <div className="mt-1 space-y-1 text-[10px] text-gray-300">
+                        <div>High: {Number(item.currentMonthlyExtremeBreakout.currentMonthHigh).toPrecision(7)} vs previous month {Number(item.currentMonthlyExtremeBreakout.previousMonthHigh).toPrecision(7)} — {item.currentMonthlyExtremeBreakout.highBreakout ? 'BROKEN' : 'NOT BROKEN'}</div>
+                        <div>Low: {Number(item.currentMonthlyExtremeBreakout.currentMonthLow).toPrecision(7)} vs previous month {Number(item.currentMonthlyExtremeBreakout.previousMonthLow).toPrecision(7)} — {item.currentMonthlyExtremeBreakout.lowBreakout ? 'BROKEN' : 'NOT BROKEN'}</div>
+                        <div className="text-gray-500">Live forming monthly candle · wick-based</div>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
@@ -8428,6 +8529,23 @@ latestRSI,
                     </span>
                   </div>
                 );
+              })()}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[190px]">
+              {(() => {
+                const current = s.multiTimeframeAlignment?.['1M']?.currentMonthlyExtremeBreakout;
+                if (!current?.available) return <div className="font-semibold text-gray-500">N/A — monthly data unavailable</div>;
+                const status = current.signal || 'N/A';
+                const statusClass = status === 'BULLISH' ? 'text-green-400'
+                  : status === 'BEARISH' ? 'text-red-400'
+                  : status === 'BOTH' ? 'text-yellow-300' : 'text-gray-300';
+                const fmt = (value: unknown) => Number.isFinite(Number(value)) ? Number(value).toPrecision(7) : 'N/A';
+                return <div className="flex flex-col gap-1 leading-tight">
+                  <strong className={statusClass}>{status === 'NONE' ? 'NO BREAKOUT' : `${status} BREAKOUT`}</strong>
+                  <span className="text-[10px] text-gray-300">High: {fmt(current.currentMonthHigh)} vs {fmt(current.previousMonthHigh)} · {current.highBreakout ? 'BROKEN' : 'NO BREAK'}</span>
+                  <span className="text-[10px] text-gray-300">Low: {fmt(current.currentMonthLow)} vs {fmt(current.previousMonthLow)} · {current.lowBreakout ? 'BROKEN' : 'NO BREAK'}</span>
+                  <span className="text-[9px] text-gray-500">Live current 1M candle</span>
+                </div>;
               })()}
             </td>
             <td className="px-2 py-2 text-center align-top min-w-[175px]">
