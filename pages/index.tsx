@@ -4717,6 +4717,46 @@ for (const loaded of loadedTimeframes) {
       c.timestamp >= otherPreviousSessionStart && c.timestamp < tfSession.prevSessionStart
     );
 
+    // Require both reference sessions to be complete, not merely non-empty.
+    // This prevents newly listed contracts or incomplete kline history from
+    // being incorrectly classified as a valid NO BREAKOUT / breakout.
+    const timeframeCandleMs: Record<string, number> = {
+      '15m': 15 * 60 * 1000,
+      '2h': 2 * 60 * 60 * 1000,
+      '4h': 4 * 60 * 60 * 1000,
+      '1d': 24 * 60 * 60 * 1000
+    };
+    const hasCompleteExtremeSession = (
+      items: Array<{ c: Candle; index: number }>,
+      start: number,
+      end: number
+    ): boolean => {
+      const candleMs = tf === '1M' ? null : timeframeCandleMs[tf];
+      const expectedCount = tf === '1M' ? 1
+        : candleMs && (end - start) % candleMs === 0
+          ? (end - start) / candleMs
+          : 0;
+      if (!expectedCount || items.length !== expectedCount) return false;
+
+      for (let i = 0; i < expectedCount; i++) {
+        const candle = items[i]?.c;
+        const expectedTimestamp = tf === '1M' ? start : start + i * (candleMs as number);
+        if (!candle || candle.timestamp !== expectedTimestamp ||
+            !Number.isFinite(candle.high) || !Number.isFinite(candle.low) ||
+            candle.high <= 0 || candle.low <= 0 || candle.high < candle.low) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const previousExtremeSessionComplete = hasCompleteExtremeSession(
+      previousSessionIndexed, tfSession.prevSessionStart, tfSession.prevSessionEnd
+    );
+    const priorExtremeSessionComplete = hasCompleteExtremeSession(
+      otherPreviousSessionIndexed, otherPreviousSessionStart, tfSession.prevSessionStart
+    );
+
     let otherPreviousHigh: number | null = null;
     let otherPreviousLow: number | null = null;
     for (const { c } of otherPreviousSessionIndexed) {
@@ -4726,21 +4766,26 @@ for (const loaded of loadedTimeframes) {
     }
 
     const previousSessionBreakoutAvailable =
-      previousSessionIndexed.length > 0 &&
-      otherPreviousSessionIndexed.length > 0 &&
+      previousExtremeSessionComplete &&
+      priorExtremeSessionComplete &&
       Number.isFinite(previousSessionHigh) &&
       Number.isFinite(previousSessionLow) &&
       Number.isFinite(otherPreviousHigh) &&
       Number.isFinite(otherPreviousLow);
 
-    const previousSessionBullishBreakout =
+    // High and low are independent wick-based comparisons. Equality is not a break.
+    const previousSessionHighBreakout =
       previousSessionBreakoutAvailable && previousSessionHigh! > otherPreviousHigh!;
-    const previousSessionBearishBreakout =
+    const previousSessionLowBreakout =
       previousSessionBreakoutAvailable && previousSessionLow! < otherPreviousLow!;
+    const previousSessionBullishBreakout = previousSessionHighBreakout;
+    const previousSessionBearishBreakout = previousSessionLowBreakout;
     const previousSessionBreakout = {
       available: previousSessionBreakoutAvailable,
       bullish: previousSessionBullishBreakout,
       bearish: previousSessionBearishBreakout,
+      highBreakout: previousSessionHighBreakout,
+      lowBreakout: previousSessionLowBreakout,
       both: previousSessionBullishBreakout && previousSessionBearishBreakout,
       signal: !previousSessionBreakoutAvailable ? 'N/A'
         : previousSessionBullishBreakout && previousSessionBearishBreakout ? 'BOTH'
@@ -4928,7 +4973,7 @@ for (const loaded of loadedTimeframes) {
       bearishDivergence: { available: false, divergence: false, type: 'bearish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       bullishDivergence: { available: false, divergence: false, type: 'bullish', previousPrice: null, currentPrice: null, previousRSI: null, currentRSI: null, previousTimestamp: null, currentTimestamp: null },
       previousSessionDivergence: { available: false, bearish: false, bullish: false, signal: 'N/A', previousSessionHigh: null, priorSessionHigh: null, previousSessionLow: null, priorSessionLow: null, previousSessionRSI: null, priorSessionRSI: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
-      previousSessionBreakout: { available: false, bearish: false, bullish: false, both: false, signal: 'N/A', previousSessionHigh: null, previousSessionLow: null, priorSessionHigh: null, priorSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
+      previousSessionBreakout: { available: false, bearish: false, bullish: false, highBreakout: false, lowBreakout: false, both: false, signal: 'N/A', previousSessionHigh: null, previousSessionLow: null, priorSessionHigh: null, priorSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
       confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
     };
@@ -8049,9 +8094,21 @@ latestRSI,
                   </strong>
                 </div>
                 {item.previousSessionBreakout?.available && (
-                  <div className="text-[10px] text-gray-400">
-                    Previous session high/low: {Number(item.previousSessionBreakout.previousSessionHigh).toPrecision(7)} / {Number(item.previousSessionBreakout.previousSessionLow).toPrecision(7)}
-                    {' | '}Reference high/low: {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)} / {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)}
+                  <div className="space-y-1 text-[10px] text-gray-400">
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span>
+                        High extreme: <strong className={item.previousSessionBreakout.highBreakout ? 'text-green-400' : 'text-gray-300'}>
+                          {item.previousSessionBreakout.highBreakout ? 'BROKEN' : 'NOT BROKEN'}
+                        </strong>
+                        {' '}({Number(item.previousSessionBreakout.previousSessionHigh).toPrecision(7)} vs {Number(item.previousSessionBreakout.priorSessionHigh).toPrecision(7)})
+                      </span>
+                      <span>
+                        Low extreme: <strong className={item.previousSessionBreakout.lowBreakout ? 'text-red-400' : 'text-gray-300'}>
+                          {item.previousSessionBreakout.lowBreakout ? 'BROKEN' : 'NOT BROKEN'}
+                        </strong>
+                        {' '}({Number(item.previousSessionBreakout.previousSessionLow).toPrecision(7)} vs {Number(item.previousSessionBreakout.priorSessionLow).toPrecision(7)})
+                      </span>
+                    </div>
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
