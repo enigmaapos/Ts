@@ -4468,8 +4468,19 @@ for (const loaded of loadedTimeframes) {
     const currentSessionIndexed = completedIndexed.filter(({ c }) =>
       c.timestamp >= tfSession.sessionStart && c.timestamp < tfSession.sessionEnd
     );
-    const previousSessionIndexed = completedIndexed.filter(({ c }) =>
-      c.timestamp >= tfSession.prevSessionStart && c.timestamp < tfSession.prevSessionEnd
+    // For 1M, select the actual Binance monthly kline by its UTC month-open
+    // timestamp. Do not synthesize a month from daily/intraday candles or rely
+    // on PH session boundaries. Other timeframes keep their existing sessions.
+    const previousSessionIndexed = (tf === '1M'
+      ? tfCandles.map((c, index) => ({ c, index })).filter(({ c }) =>
+          c.timestamp === tfSession.prevSessionStart &&
+          Number.isFinite(c.closeTime) &&
+          c.closeTime <= nowMs &&
+          c.closeTime < tfSession.prevSessionEnd
+        )
+      : completedIndexed.filter(({ c }) =>
+          c.timestamp >= tfSession.prevSessionStart && c.timestamp < tfSession.prevSessionEnd
+        )
     );
 
     const previousSessionCandles = previousSessionIndexed.map(({ c }) => c);
@@ -4713,8 +4724,19 @@ for (const loaded of loadedTimeframes) {
           1
         )
       : tfSession.prevSessionStart - (tfSession.sessionStart - tfSession.prevSessionStart);
-    const otherPreviousSessionIndexed = completedIndexed.filter(({ c }) =>
-      c.timestamp >= otherPreviousSessionStart && c.timestamp < tfSession.prevSessionStart
+    // 1M previous breakout must compare two real, closed Binance monthly
+    // candles: previous calendar month versus the calendar month before it.
+    // The exact month-open timestamp prevents mixing intervals or partial bars.
+    const otherPreviousSessionIndexed = (tf === '1M'
+      ? tfCandles.map((c, index) => ({ c, index })).filter(({ c }) =>
+          c.timestamp === otherPreviousSessionStart &&
+          Number.isFinite(c.closeTime) &&
+          c.closeTime <= nowMs &&
+          c.closeTime < tfSession.prevSessionStart
+        )
+      : completedIndexed.filter(({ c }) =>
+          c.timestamp >= otherPreviousSessionStart && c.timestamp < tfSession.prevSessionStart
+        )
     );
 
     // Require both reference sessions to be complete, not merely non-empty.
