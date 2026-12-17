@@ -2366,7 +2366,8 @@ const [fundingRateFilter, setFundingRateFilter] = useState<'all' | 'positive' | 
 const [mtfAlignmentFilter, setMtfAlignmentFilter] = useState<'all' | '5' | '4' | '3' | '2' | '1' | '0' | 'na'>('all');
 const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'mixed' | 'na'>('all');
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
-const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'inside' | 'above' | 'below' | 'none' | 'na'>('all');
+const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
+const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2576,10 +2577,14 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (dailyBoxBaseFilter === 'bearish' && dailyBox?.direction !== 'BEARISH') return false;
     if (dailyBoxBaseFilter === 'confirmed' && !(dailyBox?.status?.includes('CONFIRMED'))) return false;
     if (dailyBoxBaseFilter === 'expansion' && !(dailyBox?.status?.includes('EXPANSION'))) return false;
-    if (dailyBoxBaseFilter === 'inside' && dailyBox?.priceLocation !== 'INSIDE BOX') return false;
-    if (dailyBoxBaseFilter === 'above' && dailyBox?.priceLocation !== 'ABOVE BOX HIGH') return false;
-    if (dailyBoxBaseFilter === 'below' && dailyBox?.priceLocation !== 'BELOW BOX LOW') return false;
     if (dailyBoxBaseFilter === 'none' && !(dailyBox?.available && dailyBox.boxHigh === null)) return false;
+  }
+  // Independent live-price location filter; applies to the current ticker price
+  // already attached to each result and never triggers a Binance request.
+  if (dailyBoxPriceLocationFilter !== 'all') {
+    const expectedLocation = dailyBoxPriceLocationFilter === 'above' ? 'ABOVE BOX HIGH'
+      : dailyBoxPriceLocationFilter === 'below' ? 'BELOW BOX LOW' : 'INSIDE BOX';
+    if (dailyBox?.priceLocation !== expectedLocation) return false;
   }
 
   // Multi-timeframe filters use each timeframe's own Main Trend and its own
@@ -2859,7 +2864,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -3087,7 +3092,7 @@ useEffect(() => {
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-    dailyBullishDivergenceFilter, dailyBearishDivergenceFilter,
+    dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, accumulationSortOrder, weakPumpDumpSortOrder, sortField, sortOrder]);
@@ -7662,7 +7667,7 @@ latestRSI,
     <details className="border border-cyan-800 rounded-lg p-3 bg-gray-900">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-cyan-300">
         <span>📦 1D Box Base Filter</span>
-        <span className="text-xs font-normal text-gray-400">{dailyBoxBaseFilter !== 'all' ? '1 active' : '0 active'}</span>
+        <span className="text-xs font-normal text-gray-400">{(dailyBoxBaseFilter !== 'all' ? 1 : 0) + (dailyBoxPriceLocationFilter !== 'all' ? 1 : 0)} active</span>
       </summary>
       <div className="pt-3 flex flex-wrap items-center gap-2">
         <select
@@ -7677,13 +7682,21 @@ latestRSI,
           <option value="bearish">Bearish breakdown direction</option>
           <option value="confirmed">Confirmed breakout / breakdown</option>
           <option value="expansion">Expansion detected</option>
-          <option value="inside">Recent daily close inside box</option>
-          <option value="above">Recent daily close above box high</option>
-          <option value="below">Recent daily close below box low</option>
           <option value="none">No valid Box Base</option>
           <option value="na">1D data unavailable</option>
         </select>
-        <span className="text-xs text-gray-400">Filters existing scanner results locally; changing this filter does not start a scan.</span>
+        <select
+          value={dailyBoxPriceLocationFilter}
+          onChange={(event) => { setDailyBoxPriceLocationFilter(event.target.value as typeof dailyBoxPriceLocationFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-cyan-700 bg-gray-800 px-3 py-2 text-sm text-white"
+          aria-label="Filter main scanner by current price location relative to the 1D Box Base"
+        >
+          <option value="all">All Price Locations</option>
+          <option value="above">Above Box High</option>
+          <option value="inside">Inside Box</option>
+          <option value="below">Below Box Low</option>
+        </select>
+        <span className="text-xs text-gray-400">Price location uses the current ticker price. Both filters run locally; no additional Binance scan is triggered.</span>
       </div>
     </details>
 
@@ -7700,6 +7713,7 @@ latestRSI,
           setMsiFilter('all');
           setMarketCategoryFilter('all');
           setDailyBoxBaseFilter('all');
+          setDailyBoxPriceLocationFilter('all');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
