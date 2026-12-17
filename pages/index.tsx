@@ -1198,6 +1198,8 @@ type DailyBoxBaseResult = {
   lowCandleTime: number | null;
   lowCandleCloseTime: number | null;
   breakoutCloseCount: number;
+  confirmed: boolean;
+  expansion: boolean;
   retest: boolean;
   recentPrice: number | null;
   priceLocation: 'ABOVE BOX HIGH' | 'BELOW BOX LOW' | 'INSIDE BOX' | 'N/A';
@@ -1209,7 +1211,8 @@ function calculateDailyBoxBase(candles: Candle[], now = Date.now()): DailyBoxBas
     boxHigh: null, boxLow: null, rangePercent: null, candleCount: 0,
     highCandleTime: null, highCandleCloseTime: null,
     lowCandleTime: null, lowCandleCloseTime: null, breakoutCloseCount: 0,
-    retest: false, recentPrice: null, priceLocation: 'N/A'
+    confirmed: false, expansion: false, retest: false,
+    recentPrice: null, priceLocation: 'N/A'
   };
   // Binance 1D candles are UTC calendar days. Ignore the still-forming daily candle.
   const completed = candles.filter(c =>
@@ -1291,7 +1294,7 @@ function calculateDailyBoxBase(candles: Candle[], now = Date.now()): DailyBoxBas
     highCandleCloseTime: highCandle?.closeTime ?? null,
     lowCandleTime: lowCandle?.timestamp ?? null,
     lowCandleCloseTime: lowCandle?.closeTime ?? null,
-    breakoutCloseCount, retest, recentPrice: price,
+    breakoutCloseCount, confirmed, expansion, retest, recentPrice: price,
     priceLocation: price === null ? 'N/A' : price > best.high ? 'ABOVE BOX HIGH'
       : price < best.low ? 'BELOW BOX LOW' : 'INSIDE BOX'
   };
@@ -2231,6 +2234,16 @@ const getMarketCategory = (symbol: string): MarketCategory => {
   return MARKET_CATEGORY_BY_BASE[base] ?? 'Other / Unclassified';
 };
 
+const PHILIPPINE_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-PH', {
+  timeZone: 'Asia/Manila',
+  year: 'numeric',
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
   // Dedicated all-symbol 24H ticker snapshot: market breadth must not depend
@@ -2559,9 +2572,8 @@ const globalSymbolSearchResults = useMemo(() => {
 const filteredSignals = useMemo(() => signals.filter((s) => {
   const symbol = s.symbol?.toLowerCase() || '';
   const matchesSearch = !searchTerm || symbol.includes(searchTerm);
-  // A direct symbol search is a locator, not a trading-filter query. Keep the
-  // search result visible regardless of the currently selected scanner filters.
-  if (searchTerm) return matchesSearch;
+  // Search narrows the symbol list but never bypasses the active filters.
+  // This keeps every selected filter consistent, including during direct symbol lookup.
   const isFavorite = favorites.has(s.symbol);
   const matchesFavoriteView =
     coinListView === 'all' ||
@@ -2571,12 +2583,13 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   if (marketCategoryFilter !== 'all' && getMarketCategory(s.symbol) !== marketCategoryFilter) return false;
   const dailyBox = s.dailyBoxBase;
   if (dailyBoxBaseFilter !== 'all') {
-    if (dailyBoxBaseFilter === 'na' && dailyBox?.available !== false) return false;
-    if (dailyBoxBaseFilter === 'found' && !(dailyBox?.available && dailyBox.boxHigh !== null)) return false;
+    if (dailyBoxBaseFilter === 'na' && dailyBox?.available === true) return false;
+    if (dailyBoxBaseFilter === 'found' && !(dailyBox?.available === true &&
+      Number.isFinite(dailyBox.boxHigh) && Number.isFinite(dailyBox.boxLow))) return false;
     if (dailyBoxBaseFilter === 'bullish' && dailyBox?.direction !== 'BULLISH') return false;
     if (dailyBoxBaseFilter === 'bearish' && dailyBox?.direction !== 'BEARISH') return false;
-    if (dailyBoxBaseFilter === 'confirmed' && !(dailyBox?.status?.includes('CONFIRMED'))) return false;
-    if (dailyBoxBaseFilter === 'expansion' && !(dailyBox?.status?.includes('EXPANSION'))) return false;
+    if (dailyBoxBaseFilter === 'confirmed' && dailyBox?.confirmed !== true) return false;
+    if (dailyBoxBaseFilter === 'expansion' && dailyBox?.expansion !== true) return false;
     if (dailyBoxBaseFilter === 'none' && !(dailyBox?.available && dailyBox.boxHigh === null)) return false;
   }
   // Independent live-price location filter; applies to the current ticker price
@@ -3087,7 +3100,7 @@ useEffect(() => {
   setZoneTradePage(0);
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, timeframe,
-    priceChange24hFilter, msiFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter,
+    marketCategoryFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter,
     ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
@@ -4140,7 +4153,9 @@ const signalCounts = useMemo(() => {
       '1h': 60_000,
       '2h': 15_000,
       '4h': 30_000,
-      '1d': 30_000,
+      // Daily structure is based on completed 1D candles; refresh the candle
+      // snapshot every 5 minutes rather than downloading it again on every scan pass.
+      '1d': 5 * 60 * 1000,
       '1M': 5 * 60 * 1000,
     };
     const fetchKlines = async (symbol: string, interval: string, label: string, limit = 500) => {
@@ -4466,7 +4481,7 @@ const dailyBoxBaseCalculated = dailyBoxBaseLoaded && !dailyBoxBaseLoaded.error
   ? calculateDailyBoxBase(dailyBoxBaseLoaded.tfCandles)
   : calculateDailyBoxBase([]);
 const dailyBoxLivePrice = Number.isFinite(currentPrice) && currentPrice > 0
-  ? currentPrice : dailyBoxBaseCalculated.recentPrice;
+  ? currentPrice : null;
 const dailyBoxBase = {
   ...dailyBoxBaseCalculated,
   recentPrice: dailyBoxLivePrice,
@@ -8519,10 +8534,7 @@ latestRSI,
                 const color = b.direction === 'BULLISH' ? 'text-green-400'
                   : b.direction === 'BEARISH' ? 'text-red-400' : 'text-yellow-300';
                 const fmtTime = (value: number | null) => value
-                  ? new Date(value).toLocaleString('en-PH', {
-                      timeZone: 'Asia/Manila', year: 'numeric', month: 'short',
-                      day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
-                    }) + ' PH'
+                  ? PHILIPPINE_DATE_TIME_FORMATTER.format(new Date(value)) + ' PH'
                   : 'N/A';
                 return <div className="flex flex-col gap-1 leading-tight">
                   <strong className={color}>{b.status}</strong>
@@ -8532,7 +8544,7 @@ latestRSI,
                   <span className="text-[9px] text-gray-400">Low candle: {fmtTime(b.lowCandleTime)} – {fmtTime(b.lowCandleCloseTime)}</span>
                   <span className="text-[9px] text-gray-400">Range: {Number(b.rangePercent).toFixed(2)}% · {b.candleCount} candles</span>
                   <span className="text-[9px] text-gray-300">Live: {b.recentPrice !== null ? Number(b.recentPrice).toPrecision(8) : 'N/A'} · {b.priceLocation}</span>
-                  <span className="text-[9px] text-gray-400">Closes beyond box: {b.breakoutCloseCount} · Retest: {b.retest ? 'YES' : 'NO'}</span>
+                  <span className="text-[9px] text-gray-400">Closes beyond box: {b.breakoutCloseCount} · Confirmed: {b.confirmed ? 'YES' : 'NO'} · Expansion: {b.expansion ? 'YES' : 'NO'} · Retest: {b.retest ? 'YES' : 'NO'}</span>
                 </div>;
               })()}
             </td>
