@@ -1303,6 +1303,116 @@ function calculateDailyBoxBase(candles: Candle[], now = Date.now()): DailyBoxBas
 
 type SRLevelCandidate = { price: number; source: string; weight: number; side: 'support' | 'resistance'; timestamp?: number; index?: number; reactionConfirmed?: boolean };
 
+
+type DailyRsiStructureResult = {
+  available: boolean;
+  rsi: number | null;
+  zone: 'ABOVE_50' | 'BELOW_50' | 'NEUTRAL' | 'N/A';
+  rsiConsolidating: boolean;
+  rsiHolding: boolean;
+  bullishSupportHolding: boolean;
+  bearishResistanceHolding: boolean;
+  bullishAligned: boolean;
+  bearishAligned: boolean;
+  structureBroken: boolean;
+  status: string;
+  support: number | null;
+  resistance: number | null;
+  candlesAboveOrBelowCount: number;
+};
+
+function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()): DailyRsiStructureResult {
+  const unavailable: DailyRsiStructureResult = {
+    available: false, rsi: null, zone: 'N/A', rsiConsolidating: false,
+    rsiHolding: false, bullishSupportHolding: false, bearishResistanceHolding: false,
+    bullishAligned: false, bearishAligned: false, structureBroken: false,
+    status: '1D DATA UNAVAILABLE', support: null, resistance: null, candlesAboveOrBelowCount: 0
+  };
+  // Only completed daily candles are used. Sort and de-duplicate to avoid malformed API batches.
+  const completed = [...new Map(candles
+    .filter(c => Number.isFinite(c.timestamp) && Number.isFinite(c.closeTime) &&
+      c.closeTime <= now && [c.open, c.high, c.low, c.close].every(Number.isFinite) &&
+      c.high >= c.low && c.low > 0 && c.close > 0)
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map(c => [c.timestamp, c])).values()];
+  if (completed.length < 40) return unavailable;
+
+  const closes = completed.map(c => c.close);
+  const rsiValues = calculateRSI(closes, 14);
+  const validRsi = rsiValues.filter(Number.isFinite);
+  if (validRsi.length < 12) return unavailable;
+  const recentRsi = validRsi.slice(-10);
+  const rsi = recentRsi[recentRsi.length - 1];
+  const aboveCount = recentRsi.filter(v => v > 50).length;
+  const belowCount = recentRsi.filter(v => v < 50).length;
+  const zone: DailyRsiStructureResult['zone'] = rsi > 50 ? 'ABOVE_50' : rsi < 50 ? 'BELOW_50' : 'NEUTRAL';
+  const rsiRange = Math.max(...recentRsi) - Math.min(...recentRsi);
+  const rsiNetChange = Math.abs(recentRsi[recentRsi.length - 1] - recentRsi[0]);
+  const rsiConsolidating = rsiRange <= 16 && rsiNetChange <= 9;
+  const rsiHoldingBull = aboveCount >= 8 && rsi > 50;
+  const rsiHoldingBear = belowCount >= 8 && rsi < 50;
+  const rsiHolding = rsiHoldingBull || rsiHoldingBear;
+
+  // Confirmed swing pivots use two completed candles on each side; the final
+  // two bars cannot become pivots until later candles confirm them.
+  const lookbackStart = Math.max(0, completed.length - 45);
+  const lows: Array<{ index: number; price: number }> = [];
+  const highs: Array<{ index: number; price: number }> = [];
+  for (let i = Math.max(2, lookbackStart); i < completed.length - 2; i++) {
+    const c = completed[i];
+    if (completed.slice(i - 2, i).every(x => c.low <= x.low) &&
+        completed.slice(i + 1, i + 3).every(x => c.low <= x.low)) lows.push({ index: i, price: c.low });
+    if (completed.slice(i - 2, i).every(x => c.high >= x.high) &&
+        completed.slice(i + 1, i + 3).every(x => c.high >= x.high)) highs.push({ index: i, price: c.high });
+  }
+  const last = completed[completed.length - 1];
+  const recentCloses = completed.slice(-5);
+  const lastTwoLows = lows.slice(-2);
+  const lastTwoHighs = highs.slice(-2);
+  let support: number | null = lastTwoLows.length ? lastTwoLows[lastTwoLows.length - 1].price : null;
+  let resistance: number | null = lastTwoHighs.length ? lastTwoHighs[lastTwoHighs.length - 1].price : null;
+
+  let bullishSupportHolding = false;
+  let bearishResistanceHolding = false;
+  let bullishStructureBroken = false;
+  let bearishStructureBroken = false;
+  if (lastTwoLows.length === 2) {
+    const [a, b] = lastTwoLows;
+    const slope = (b.price - a.price) / Math.max(1, b.index - a.index);
+    const projectedSupport = b.price + slope * (completed.length - 1 - b.index);
+    bullishStructureBroken = last.close < projectedSupport * 0.995;
+    bullishSupportHolding = b.price >= a.price * 0.995 &&
+      !bullishStructureBroken && recentCloses.every(c => c.close >= (b.price * 0.985));
+    support = projectedSupport;
+  }
+  if (lastTwoHighs.length === 2) {
+    const [a, b] = lastTwoHighs;
+    const slope = (b.price - a.price) / Math.max(1, b.index - a.index);
+    const projectedResistance = b.price + slope * (completed.length - 1 - b.index);
+    bearishStructureBroken = last.close > projectedResistance * 1.005;
+    bearishResistanceHolding = b.price <= a.price * 1.005 &&
+      !bearishStructureBroken && recentCloses.every(c => c.close <= (b.price * 1.015));
+    resistance = projectedResistance;
+  }
+  const bullishAligned = rsiHoldingBull && rsiConsolidating && bullishSupportHolding;
+  const bearishAligned = rsiHoldingBear && rsiConsolidating && bearishResistanceHolding;
+  const structureBroken = (rsiHoldingBull && bullishStructureBroken) ||
+    (rsiHoldingBear && bearishStructureBroken);
+  const status = bullishAligned ? 'BULLISH RSI + SUPPORT HOLDING'
+    : bearishAligned ? 'BEARISH RSI + RESISTANCE HOLDING'
+    : rsiHoldingBull && !bullishSupportHolding ? 'BULLISH RSI — SUPPORT NOT CONFIRMED'
+    : rsiHoldingBear && !bearishResistanceHolding ? 'BEARISH RSI — RESISTANCE NOT CONFIRMED'
+    : rsiHoldingBull ? 'RSI ABOVE 50 — NOT CONSOLIDATING'
+    : rsiHoldingBear ? 'RSI BELOW 50 — NOT CONSOLIDATING'
+    : 'RSI / STRUCTURE MIXED';
+  return {
+    available: true, rsi, zone, rsiConsolidating, rsiHolding,
+    bullishSupportHolding, bearishResistanceHolding, bullishAligned, bearishAligned,
+    structureBroken, status, support, resistance,
+    candlesAboveOrBelowCount: zone === 'ABOVE_50' ? aboveCount : zone === 'BELOW_50' ? belowCount : 0
+  };
+}
+
 function buildCombined4HLevels(args: {
   candles: Candle[];
   ema14: number[]; ema50: number[]; ema70: number[]; ema100: number[]; ema200: number[];
@@ -2381,6 +2491,7 @@ const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | '
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
 const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
 const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
+const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2598,6 +2709,21 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     const expectedLocation = dailyBoxPriceLocationFilter === 'above' ? 'ABOVE BOX HIGH'
       : dailyBoxPriceLocationFilter === 'below' ? 'BELOW BOX LOW' : 'INSIDE BOX';
     if (dailyBox?.priceLocation !== expectedLocation) return false;
+  }
+
+  // 1D RSI14 + price-structure holding is independent of the Box Base filters.
+  const dailyRsiStructure = s.dailyRsiStructure;
+  if (dailyRsiStructureFilter !== 'all') {
+    if (dailyRsiStructureFilter === 'na' && dailyRsiStructure?.available === true) return false;
+    if (dailyRsiStructureFilter === 'bullish-aligned' && dailyRsiStructure?.bullishAligned !== true) return false;
+    if (dailyRsiStructureFilter === 'bearish-aligned' && dailyRsiStructure?.bearishAligned !== true) return false;
+    if (dailyRsiStructureFilter === 'rsi-above' && !(dailyRsiStructure?.zone === 'ABOVE_50' && dailyRsiStructure.candlesAboveOrBelowCount >= 8)) return false;
+    if (dailyRsiStructureFilter === 'rsi-below' && !(dailyRsiStructure?.zone === 'BELOW_50' && dailyRsiStructure.candlesAboveOrBelowCount >= 8)) return false;
+    if (dailyRsiStructureFilter === 'rsi-consolidating' && dailyRsiStructure?.rsiConsolidating !== true) return false;
+    if (dailyRsiStructureFilter === 'support-holding' && dailyRsiStructure?.bullishSupportHolding !== true) return false;
+    if (dailyRsiStructureFilter === 'resistance-holding' && dailyRsiStructure?.bearishResistanceHolding !== true) return false;
+    if (dailyRsiStructureFilter === 'structure-broken' && dailyRsiStructure?.structureBroken !== true) return false;
+    if (dailyRsiStructureFilter !== 'na' && dailyRsiStructure?.available !== true) return false;
   }
 
   // Multi-timeframe filters use each timeframe's own Main Trend and its own
@@ -2877,7 +3003,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -4482,6 +4608,9 @@ const dailyBoxBaseCalculated = dailyBoxBaseLoaded && !dailyBoxBaseLoaded.error
   : calculateDailyBoxBase([]);
 const dailyBoxLivePrice = Number.isFinite(currentPrice) && currentPrice > 0
   ? currentPrice : null;
+const dailyRsiStructure = dailyBoxBaseLoaded && !dailyBoxBaseLoaded.error
+  ? calculateDailyRsiStructureHolding(dailyBoxBaseLoaded.tfCandles)
+  : calculateDailyRsiStructureHolding([]);
 const dailyBoxBase = {
   ...dailyBoxBaseCalculated,
   recentPrice: dailyBoxLivePrice,
@@ -6333,6 +6462,7 @@ opens,
 mainTrend,
   multiTimeframeAlignment,
   dailyBoxBase,
+  dailyRsiStructure,
   accumulation,
   fourHourSupportResistance,
   strict15MRejection,
@@ -7715,6 +7845,34 @@ latestRSI,
       </div>
     </details>
 
+    {/* 1D RSI14 + Price Structure Holding — calculated from the already-loaded completed 1D candles. */}
+    <details className="border border-violet-800 rounded-lg p-3 bg-gray-900">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-violet-300">
+        <span>📊 1D RSI14 + Structure Holding Filter</span>
+        <span className="text-xs font-normal text-gray-400">{dailyRsiStructureFilter !== 'all' ? '1 active' : '0 active'}</span>
+      </summary>
+      <div className="pt-3 flex flex-wrap items-center gap-2">
+        <select
+          value={dailyRsiStructureFilter}
+          onChange={(event) => { setDailyRsiStructureFilter(event.target.value as typeof dailyRsiStructureFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-violet-700 bg-gray-800 px-3 py-2 text-sm text-white"
+          aria-label="Filter main scanner by daily RSI14 and price structure holding"
+        >
+          <option value="all">All 1D RSI / Structure states</option>
+          <option value="bullish-aligned">Bullish RSI + Support Holding</option>
+          <option value="bearish-aligned">Bearish RSI + Resistance Holding</option>
+          <option value="rsi-above">RSI14 Holding Above 50</option>
+          <option value="rsi-below">RSI14 Holding Below 50</option>
+          <option value="rsi-consolidating">RSI14 Consolidating</option>
+          <option value="support-holding">Bullish Support Holding</option>
+          <option value="resistance-holding">Bearish Resistance Holding</option>
+          <option value="structure-broken">RSI Holding but Structure Broken</option>
+          <option value="na">1D Data Unavailable</option>
+        </select>
+        <span className="text-xs text-gray-400">Completed 1D candles only · RSI14 uses 10 recent values · no additional Binance requests.</span>
+      </div>
+    </details>
+
     {/* 🔴 Clear Button */}
     <div>
       <button
@@ -7729,6 +7887,7 @@ latestRSI,
           setMarketCategoryFilter('all');
           setDailyBoxBaseFilter('all');
           setDailyBoxPriceLocationFilter('all');
+          setDailyRsiStructureFilter('all');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
@@ -8235,6 +8394,7 @@ latestRSI,
         <SortableTh field="symbol" className="sticky left-0 z-30 text-left">Symbol</SortableTh>
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Category</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">1D Box Base</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">1D RSI14 + Structure</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">MSI</th>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
@@ -8545,6 +8705,22 @@ latestRSI,
                   <span className="text-[9px] text-gray-400">Range: {Number(b.rangePercent).toFixed(2)}% · {b.candleCount} candles</span>
                   <span className="text-[9px] text-gray-300">Live: {b.recentPrice !== null ? Number(b.recentPrice).toPrecision(8) : 'N/A'} · {b.priceLocation}</span>
                   <span className="text-[9px] text-gray-400">Closes beyond box: {b.breakoutCloseCount} · Confirmed: {b.confirmed ? 'YES' : 'NO'} · Expansion: {b.expansion ? 'YES' : 'NO'} · Retest: {b.retest ? 'YES' : 'NO'}</span>
+                </div>;
+              })()}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[220px] border-b border-gray-700">
+              {(() => {
+                const d = s.dailyRsiStructure;
+                if (!d?.available) return <span className="text-gray-500">1D DATA UNAVAILABLE</span>;
+                const color = d.bullishAligned ? 'text-green-400'
+                  : d.bearishAligned ? 'text-red-400'
+                  : d.structureBroken ? 'text-yellow-300' : 'text-gray-300';
+                return <div className="flex flex-col gap-1 leading-tight">
+                  <strong className={color}>{d.status}</strong>
+                  <span className="text-white tabular-nums">RSI14: {d.rsi !== null ? d.rsi.toFixed(2) : 'N/A'} · {d.zone.replace('_', ' ')}</span>
+                  <span className="text-[10px] text-gray-400">RSI consolidation: {d.rsiConsolidating ? 'YES' : 'NO'} · holding candles: {d.candlesAboveOrBelowCount}/10</span>
+                  <span className="text-[10px] text-gray-400">Support: {d.support !== null ? d.support.toPrecision(8) : 'N/A'} · Resistance: {d.resistance !== null ? d.resistance.toPrecision(8) : 'N/A'}</span>
+                  <span className="text-[10px] text-gray-400">Support holding: {d.bullishSupportHolding ? 'YES' : 'NO'} · Resistance holding: {d.bearishResistanceHolding ? 'YES' : 'NO'}</span>
                 </div>;
               })()}
             </td>
