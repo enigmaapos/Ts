@@ -1329,12 +1329,16 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     status: '1D DATA UNAVAILABLE', support: null, resistance: null, candlesAboveOrBelowCount: 0
   };
   // Only completed daily candles are used. Sort and de-duplicate to avoid malformed API batches.
-  const completed = [...new Map(candles
+  const completedByTimestamp = new Map<number, Candle>();
+  candles
     .filter(c => Number.isFinite(c.timestamp) && Number.isFinite(c.closeTime) &&
       c.closeTime <= now && [c.open, c.high, c.low, c.close].every(Number.isFinite) &&
       c.high >= c.low && c.low > 0 && c.close > 0)
     .sort((a, b) => a.timestamp - b.timestamp)
-    .map(c => [c.timestamp, c])).values()];
+    .forEach(c => completedByTimestamp.set(c.timestamp, c));
+  // Avoid spreading MapIterator: the project's TS target does not enable downlevelIteration.
+  const completed: Candle[] = [];
+  completedByTimestamp.forEach(c => completed.push(c));
   if (completed.length < 40) return unavailable;
 
   const closes = completed.map(c => c.close);
