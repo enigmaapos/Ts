@@ -1318,6 +1318,10 @@ type DailyRsiStructureResult = {
   status: string;
   support: number | null;
   resistance: number | null;
+  supportCandleTime: number | null;
+  supportCandleCloseTime: number | null;
+  resistanceCandleTime: number | null;
+  resistanceCandleCloseTime: number | null;
   candlesAboveOrBelowCount: number;
 };
 
@@ -1326,7 +1330,10 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     available: false, rsi: null, zone: 'N/A', rsiConsolidating: false,
     rsiHolding: false, bullishSupportHolding: false, bearishResistanceHolding: false,
     bullishAligned: false, bearishAligned: false, structureBroken: false,
-    status: '1D DATA UNAVAILABLE', support: null, resistance: null, candlesAboveOrBelowCount: 0
+    status: '1D DATA UNAVAILABLE', support: null, resistance: null,
+    supportCandleTime: null, supportCandleCloseTime: null,
+    resistanceCandleTime: null, resistanceCandleCloseTime: null,
+    candlesAboveOrBelowCount: 0
   };
   // Only completed daily candles are used. Sort and de-duplicate to avoid malformed API batches.
   const completedByTimestamp = new Map<number, Candle>();
@@ -1375,6 +1382,14 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
   const lastTwoHighs = highs.slice(-2);
   let support: number | null = lastTwoLows.length ? lastTwoLows[lastTwoLows.length - 1].price : null;
   let resistance: number | null = lastTwoHighs.length ? lastTwoHighs[lastTwoHighs.length - 1].price : null;
+  let supportCandleTime: number | null = lastTwoLows.length
+    ? completed[lastTwoLows[lastTwoLows.length - 1].index].timestamp : null;
+  let supportCandleCloseTime: number | null = lastTwoLows.length
+    ? completed[lastTwoLows[lastTwoLows.length - 1].index].closeTime : null;
+  let resistanceCandleTime: number | null = lastTwoHighs.length
+    ? completed[lastTwoHighs[lastTwoHighs.length - 1].index].timestamp : null;
+  let resistanceCandleCloseTime: number | null = lastTwoHighs.length
+    ? completed[lastTwoHighs[lastTwoHighs.length - 1].index].closeTime : null;
 
   let bullishSupportHolding = false;
   let bearishResistanceHolding = false;
@@ -1388,6 +1403,8 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     bullishSupportHolding = b.price >= a.price * 0.995 &&
       !bullishStructureBroken && recentCloses.every(c => c.close >= (b.price * 0.985));
     support = projectedSupport;
+    supportCandleTime = completed[b.index].timestamp;
+    supportCandleCloseTime = completed[b.index].closeTime;
   }
   if (lastTwoHighs.length === 2) {
     const [a, b] = lastTwoHighs;
@@ -1397,6 +1414,8 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     bearishResistanceHolding = b.price <= a.price * 1.005 &&
       !bearishStructureBroken && recentCloses.every(c => c.close <= (b.price * 1.015));
     resistance = projectedResistance;
+    resistanceCandleTime = completed[b.index].timestamp;
+    resistanceCandleCloseTime = completed[b.index].closeTime;
   }
   const bullishAligned = rsiHoldingBull && rsiConsolidating && bullishSupportHolding;
   const bearishAligned = rsiHoldingBear && rsiConsolidating && bearishResistanceHolding;
@@ -1413,6 +1432,8 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     available: true, rsi, zone, rsiConsolidating, rsiHolding,
     bullishSupportHolding, bearishResistanceHolding, bullishAligned, bearishAligned,
     structureBroken, status, support, resistance,
+    supportCandleTime, supportCandleCloseTime,
+    resistanceCandleTime, resistanceCandleCloseTime,
     candlesAboveOrBelowCount: zone === 'ABOVE_50' ? aboveCount : zone === 'BELOW_50' ? belowCount : 0
   };
 }
@@ -8719,11 +8740,17 @@ latestRSI,
                 const color = d.bullishAligned ? 'text-green-400'
                   : d.bearishAligned ? 'text-red-400'
                   : d.structureBroken ? 'text-yellow-300' : 'text-gray-300';
+                const fmtStructureTime = (value: number | null) => value !== null && Number.isFinite(value)
+                  ? PHILIPPINE_DATE_TIME_FORMATTER.format(new Date(value)) + ' PH'
+                  : 'N/A';
                 return <div className="flex flex-col gap-1 leading-tight">
                   <strong className={color}>{d.status}</strong>
                   <span className="text-white tabular-nums">RSI14: {d.rsi !== null ? d.rsi.toFixed(2) : 'N/A'} · {d.zone.replace('_', ' ')}</span>
                   <span className="text-[10px] text-gray-400">RSI consolidation: {d.rsiConsolidating ? 'YES' : 'NO'} · holding candles: {d.candlesAboveOrBelowCount}/10</span>
-                  <span className="text-[10px] text-gray-400">Support: {d.support !== null ? d.support.toPrecision(8) : 'N/A'} · Resistance: {d.resistance !== null ? d.resistance.toPrecision(8) : 'N/A'}</span>
+                  <span className="text-[10px] text-gray-400">Support: {d.support !== null ? d.support.toPrecision(8) : 'N/A'}</span>
+                  <span className="text-[9px] text-gray-500">Support swing candle: {fmtStructureTime(d.supportCandleTime)} – {fmtStructureTime(d.supportCandleCloseTime)}</span>
+                  <span className="text-[10px] text-gray-400">Resistance: {d.resistance !== null ? d.resistance.toPrecision(8) : 'N/A'}</span>
+                  <span className="text-[9px] text-gray-500">Resistance swing candle: {fmtStructureTime(d.resistanceCandleTime)} – {fmtStructureTime(d.resistanceCandleCloseTime)}</span>
                   <span className="text-[10px] text-gray-400">Support holding: {d.bullishSupportHolding ? 'YES' : 'NO'} · Resistance holding: {d.bearishResistanceHolding ? 'YES' : 'NO'}</span>
                 </div>;
               })()}
