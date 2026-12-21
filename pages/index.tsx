@@ -2578,7 +2578,8 @@ const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | '
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
 const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
 const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
-const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'support-above-resistance' | 'na'>('all');
+const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'na'>('all');
+const [dailyInvertedLevelsFilter, setDailyInvertedLevelsFilter] = useState<'all' | 'support-above-resistance'>('all');
 const [sessionRsiExtremeFilter, setSessionRsiExtremeFilter] = useState<'all' | 'current-low-30' | 'current-high-70' | 'previous-low-30' | 'previous-high-70' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2818,6 +2819,10 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (dailyRsiStructureFilter === 'support-above-resistance' && dailyRsiStructure?.supportAboveResistance !== true) return false;
     if (dailyRsiStructureFilter !== 'na' && dailyRsiStructure?.available !== true) return false;
   }
+
+  // Independent inverted-levels filter: does not depend on the RSI holding-state selection.
+  if (dailyInvertedLevelsFilter === 'support-above-resistance' &&
+      !(dailyRsiStructure?.available === true && dailyRsiStructure.supportAboveResistance === true)) return false;
 
   // Session RSI extreme filters are local and use completed 15m RSI samples only.
   if (sessionRsiExtremeFilter !== 'all') {
@@ -3107,7 +3112,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter, sessionRsiExtremeFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter, dailyInvertedLevelsFilter, sessionRsiExtremeFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -8000,10 +8005,29 @@ latestRSI,
           <option value="support-holding">Bullish Support Holding</option>
           <option value="resistance-holding">Bearish Resistance Holding</option>
           <option value="structure-broken">RSI Holding but Structure Broken</option>
-          <option value="support-above-resistance">Inverted Levels — Support Above Resistance</option>
           <option value="na">1D Data Unavailable</option>
         </select>
         <span className="text-xs text-gray-400">Completed 1D candles only · RSI14 uses 10 recent values · no additional Binance requests.</span>
+      </div>
+    </details>
+
+    {/* Independent 1D inverted support/resistance levels filter. */}
+    <details className="border border-amber-800 rounded-lg p-3 bg-gray-900">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-amber-300">
+        <span>↕️ 1D Inverted Support / Resistance Levels Filter</span>
+        <span className="text-xs font-normal text-gray-400">{dailyInvertedLevelsFilter !== 'all' ? '1 active' : '0 active'}</span>
+      </summary>
+      <div className="pt-3 flex flex-wrap items-center gap-2">
+        <select
+          value={dailyInvertedLevelsFilter}
+          onChange={(event) => { setDailyInvertedLevelsFilter(event.target.value as typeof dailyInvertedLevelsFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-amber-700 bg-gray-800 px-3 py-2 text-sm text-white"
+          aria-label="Filter coins by inverted daily support and resistance levels"
+        >
+          <option value="all">All Support / Resistance arrangements</option>
+          <option value="support-above-resistance">Support Above Resistance (Inverted Levels)</option>
+        </select>
+        <span className="text-xs text-gray-400">Uses existing confirmed 1D swing levels · Support &gt; Resistance · independent of RSI structure filters · local filtering only.</span>
       </div>
     </details>
 
@@ -8063,6 +8087,7 @@ latestRSI,
           setDailyBoxBaseFilter('all');
           setDailyBoxPriceLocationFilter('all');
           setDailyRsiStructureFilter('all');
+          setDailyInvertedLevelsFilter('all');
           setSessionRsiExtremeFilter('all');
           setSortField('symbol');
           setSortOrder('asc');
