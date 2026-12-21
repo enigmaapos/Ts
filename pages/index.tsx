@@ -161,6 +161,62 @@ function calculateRSI(closes: number[], period = 3): number[] {
   return rsi;
 }
 
+type SessionRsiExtreme = {
+  available: boolean;
+  min: number | null;
+  minTime: number | null;
+  max: number | null;
+  maxTime: number | null;
+  sampleCount: number;
+};
+
+function calculateSessionRsiExtremes(
+  candles: Candle[],
+  rsiValues: number[],
+  sessionStart: number,
+  sessionEnd: number,
+  now = Date.now()
+): SessionRsiExtreme {
+  let min: number | null = null;
+  let max: number | null = null;
+  let minTime: number | null = null;
+  let maxTime: number | null = null;
+  let sampleCount = 0;
+
+  // RSI is calculated over the continuous 15m close series first, then
+  // sampled only at completed candles whose OPEN time belongs to this PH session.
+  const length = Math.min(candles.length, rsiValues.length);
+  for (let i = 0; i < length; i++) {
+    const candle = candles[i];
+    const value = rsiValues[i];
+    if (!Number.isFinite(value) ||
+        !Number.isFinite(candle.timestamp) ||
+        !Number.isFinite(candle.closeTime) ||
+        candle.timestamp < sessionStart ||
+        candle.timestamp >= sessionEnd ||
+        candle.closeTime > now) continue;
+
+    sampleCount++;
+    if (min === null || value < min) {
+      min = value;
+      minTime = candle.closeTime;
+    }
+    if (max === null || value > max) {
+      max = value;
+      maxTime = candle.closeTime;
+    }
+  }
+
+  return {
+    available: sampleCount > 0,
+    min,
+    minTime,
+    max,
+    maxTime,
+    sampleCount
+  };
+}
+
 
 /**
  * Generic OHLCV accumulation heuristic adapted from the user's reference scanner.
@@ -2517,6 +2573,7 @@ const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all'
 const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
 const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
 const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'na'>('all');
+const [sessionRsiExtremeFilter, setSessionRsiExtremeFilter] = useState<'all' | 'current-low-30' | 'current-high-70' | 'previous-low-30' | 'previous-high-70' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence4hFilter, setPreviousDivergence4hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2583,6 +2640,10 @@ const getSortValue = (s: any, field: string): any => {
     case 'priceChangePercent': return Number(s.priceChangePercent);
     case 'pumpDump': return getPumpDumpStrength(s);
     case 'latestRSI': return typeof s.latestRSI === 'number' ? s.latestRSI : null;
+    case 'sessionRsiCurrentMin': return Number.isFinite(s.currentSessionRsi14Extremes?.min) ? Number(s.currentSessionRsi14Extremes.min) : null;
+    case 'sessionRsiCurrentMax': return Number.isFinite(s.currentSessionRsi14Extremes?.max) ? Number(s.currentSessionRsi14Extremes.max) : null;
+    case 'sessionRsiPreviousMin': return Number.isFinite(s.previousSessionRsi14Extremes?.min) ? Number(s.previousSessionRsi14Extremes.min) : null;
+    case 'sessionRsiPreviousMax': return Number.isFinite(s.previousSessionRsi14Extremes?.max) ? Number(s.previousSessionRsi14Extremes.max) : null;
     case 'breakoutFailure': return getBooleanValue(s.breakoutFailure);
     case 'touchedEMA200Today': return getBooleanValue(s.touchedEMA200Today);
     case 'touchedEMA100Today': return getBooleanValue(s.touchedEMA100Today);
@@ -2749,6 +2810,17 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (dailyRsiStructureFilter === 'resistance-holding' && dailyRsiStructure?.bearishResistanceHolding !== true) return false;
     if (dailyRsiStructureFilter === 'structure-broken' && dailyRsiStructure?.structureBroken !== true) return false;
     if (dailyRsiStructureFilter !== 'na' && dailyRsiStructure?.available !== true) return false;
+  }
+
+  // Session RSI extreme filters are local and use completed 15m RSI samples only.
+  if (sessionRsiExtremeFilter !== 'all') {
+    const current = s.currentSessionRsi14Extremes;
+    const previous = s.previousSessionRsi14Extremes;
+    if (sessionRsiExtremeFilter === 'current-low-30' && !(current?.available === true && Number(current.min) <= 30)) return false;
+    if (sessionRsiExtremeFilter === 'current-high-70' && !(current?.available === true && Number(current.max) >= 70)) return false;
+    if (sessionRsiExtremeFilter === 'previous-low-30' && !(previous?.available === true && Number(previous.min) <= 30)) return false;
+    if (sessionRsiExtremeFilter === 'previous-high-70' && !(previous?.available === true && Number(previous.max) >= 70)) return false;
+    if (sessionRsiExtremeFilter === 'na' && (current?.available === true || previous?.available === true)) return false;
   }
 
   // Multi-timeframe filters use each timeframe's own Main Trend and its own
@@ -3028,7 +3100,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter, sessionRsiExtremeFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -3043,11 +3115,17 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
 // This avoids repeatedly recalculating derived values (notably RSI pump/dump
 // strength and funding-rate lookups) inside the O(n log n) comparator.
 const filteredAndSortedSignals = useMemo(() => {
-  const specializedSort = accumulationFilter !== 'all'
-    ? { key: 'accumulation', order: accumulationSortOrder as 'asc' | 'desc' }
-    : weakPumpDumpFilter !== 'all'
-      ? { key: 'pumpDump', order: weakPumpDumpSortOrder as 'asc' | 'desc' }
-      : null;
+  const sessionRsiSortActive = [
+    'sessionRsiCurrentMin', 'sessionRsiCurrentMax',
+    'sessionRsiPreviousMin', 'sessionRsiPreviousMax'
+  ].includes(sortField);
+  const specializedSort = sessionRsiSortActive
+    ? null
+    : accumulationFilter !== 'all'
+      ? { key: 'accumulation', order: accumulationSortOrder as 'asc' | 'desc' }
+      : weakPumpDumpFilter !== 'all'
+        ? { key: 'pumpDump', order: weakPumpDumpSortOrder as 'asc' | 'desc' }
+        : null;
 
   const decorated = filteredSignals.map((signal: any, index: number) => ({
     signal,
@@ -5368,7 +5446,9 @@ for (const loaded of loadedTimeframes) {
       previousSessionBreakout: { available: false, bearish: false, bullish: false, highBreakout: false, lowBreakout: false, both: false, signal: 'N/A', previousSessionHigh: null, previousSessionLow: null, priorSessionHigh: null, priorSessionLow: null, previousSessionTimestamp: null, priorSessionTimestamp: null },
       currentMonthlyExtremeBreakout: { available: false, bearish: false, bullish: false, highBreakout: false, lowBreakout: false, both: false, signal: 'N/A', currentMonthHigh: null, currentMonthLow: null, previousMonthHigh: null, previousMonthLow: null, currentMonthTimestamp: null, previousMonthTimestamp: null },
       possibleReversal: { available: false, signal: 'N/A', mainTrend: null, previousPrice: null, breakoutPrice: null, rsiExtreme: null, currentRSI: null, priceTimestamp: null, rsiExtremeTimestamp: null, currentRSITimestamp: null },
-      confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null }
+      confirmedReversal: { available: false, signal: 'N/A', close: null, rsi14: null, ema14: null, ema50: null, ema70: null, ema100: null, ema200: null, timestamp: null },
+      currentSessionRsi14Extremes: { available: false, min: null, minTime: null, max: null, maxTime: null, sampleCount: 0 },
+      previousSessionRsi14Extremes: { available: false, min: null, minTime: null, max: null, maxTime: null, sampleCount: 0 }
     };
   }
 }
@@ -5407,6 +5487,21 @@ if (fifteenMinuteLoaded && !fifteenMinuteLoaded.error && fifteenMinuteLoaded.tfC
   const fifteenCandles = fifteenMinuteLoaded.tfCandles;
   const fifteenRsi14 = calculateRSI(fifteenCandles.map(c => c.close), 14);
   fifteenMinuteRsi14 = fifteenRsi14;
+  // Session extremes use the same 15m RSI14 series and exact PH 08:00–08:00
+  // boundaries already used by the scanner. Current session excludes the
+  // still-forming 15m candle; previous session is fully closed.
+  var currentSessionRsi14Extremes = calculateSessionRsiExtremes(
+    fifteenCandles, fifteenRsi14,
+    lowerTimeframePhSession.sessionStart,
+    lowerTimeframePhSession.sessionEnd,
+    nowMs
+  );
+  var previousSessionRsi14Extremes = calculateSessionRsiExtremes(
+    fifteenCandles, fifteenRsi14,
+    lowerTimeframePhSession.prevSessionStart,
+    lowerTimeframePhSession.prevSessionEnd,
+    nowMs
+  );
   // Table 4 / Table 5 strict rejection analysis is performed only when either
   // specialist table is requested. The shared 15M trendline/reversal remains
   // active because the main scanner also displays those signals.
@@ -6488,6 +6583,12 @@ mainTrend,
   multiTimeframeAlignment,
   dailyBoxBase,
   dailyRsiStructure,
+  currentSessionRsi14Extremes: typeof currentSessionRsi14Extremes !== 'undefined'
+    ? currentSessionRsi14Extremes
+    : { available: false, min: null, minTime: null, max: null, maxTime: null, sampleCount: 0 },
+  previousSessionRsi14Extremes: typeof previousSessionRsi14Extremes !== 'undefined'
+    ? previousSessionRsi14Extremes
+    : { available: false, min: null, minTime: null, max: null, maxTime: null, sampleCount: 0 },
   accumulation,
   fourHourSupportResistance,
   strict15MRejection,
@@ -7898,6 +7999,47 @@ latestRSI,
       </div>
     </details>
 
+    <details className="border border-cyan-800 rounded-lg p-3 bg-gray-900" open>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-cyan-300">
+        <span>📈 15M RSI14 Session Extremes — Philippine 08:00–08:00</span>
+        <span className="text-xs font-normal text-gray-400">Current + previous session · local sorting</span>
+      </summary>
+      <div className="pt-3 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => { setSortField('sessionRsiCurrentMin'); setSortOrder('asc'); setTablePage(0); }}
+          className={`rounded border px-3 py-2 text-xs ${sortField === 'sessionRsiCurrentMin' && sortOrder === 'asc' ? 'border-cyan-400 bg-cyan-800 text-white' : 'border-gray-600 bg-gray-800 text-gray-200'}`}>
+          Current session · Lowest RSI ↑
+        </button>
+        <button type="button" onClick={() => { setSortField('sessionRsiCurrentMax'); setSortOrder('desc'); setTablePage(0); }}
+          className={`rounded border px-3 py-2 text-xs ${sortField === 'sessionRsiCurrentMax' && sortOrder === 'desc' ? 'border-cyan-400 bg-cyan-800 text-white' : 'border-gray-600 bg-gray-800 text-gray-200'}`}>
+          Current session · Highest RSI ↓
+        </button>
+        <button type="button" onClick={() => { setSortField('sessionRsiPreviousMin'); setSortOrder('asc'); setTablePage(0); }}
+          className={`rounded border px-3 py-2 text-xs ${sortField === 'sessionRsiPreviousMin' && sortOrder === 'asc' ? 'border-cyan-400 bg-cyan-800 text-white' : 'border-gray-600 bg-gray-800 text-gray-200'}`}>
+          Previous session · Lowest RSI ↑
+        </button>
+        <button type="button" onClick={() => { setSortField('sessionRsiPreviousMax'); setSortOrder('desc'); setTablePage(0); }}
+          className={`rounded border px-3 py-2 text-xs ${sortField === 'sessionRsiPreviousMax' && sortOrder === 'desc' ? 'border-cyan-400 bg-cyan-800 text-white' : 'border-gray-600 bg-gray-800 text-gray-200'}`}>
+          Previous session · Highest RSI ↓
+        </button>
+        <button type="button" onClick={() => { setSortField('symbol'); setSortOrder('asc'); setTablePage(0); }}
+          className="rounded border border-gray-600 bg-gray-800 px-3 py-2 text-xs text-gray-300">Reset sort</button>
+        <select value={sessionRsiExtremeFilter}
+          onChange={(event) => { setSessionRsiExtremeFilter(event.target.value as typeof sessionRsiExtremeFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-cyan-700 bg-gray-800 px-3 py-2 text-xs text-white"
+          aria-label="Filter coins by 15-minute RSI14 session extremes">
+          <option value="all">All session RSI extremes</option>
+          <option value="current-low-30">Current session · RSI low ≤ 30</option>
+          <option value="current-high-70">Current session · RSI high ≥ 70</option>
+          <option value="previous-low-30">Previous session · RSI low ≤ 30</option>
+          <option value="previous-high-70">Previous session · RSI high ≥ 70</option>
+          <option value="na">Session RSI data unavailable</option>
+        </select>
+      </div>
+      <p className="mt-2 text-[11px] text-gray-400">
+        RSI14 is calculated continuously from 15-minute closes, then the minimum and maximum completed-candle RSI values are selected inside each 08:00–08:00 PH session. The current session excludes the still-forming 15M candle. Missing values sort last. No extra Binance requests are made.
+      </p>
+    </details>
+
     {/* 🔴 Clear Button */}
     <div>
       <button
@@ -7913,6 +8055,9 @@ latestRSI,
           setDailyBoxBaseFilter('all');
           setDailyBoxPriceLocationFilter('all');
           setDailyRsiStructureFilter('all');
+          setSessionRsiExtremeFilter('all');
+          setSortField('symbol');
+          setSortOrder('asc');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
@@ -8420,6 +8565,7 @@ latestRSI,
         <th className="px-3 py-2 text-center whitespace-nowrap">Market Category</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">1D Box Base</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">1D RSI14 + Structure</th>
+        <th className="px-3 py-2 text-center whitespace-nowrap">15M RSI14 Session Extremes</th>
         <th className="px-3 py-2 text-center whitespace-nowrap">MSI</th>
         <SortableTh field="currentPrice">Current Price</SortableTh>
         <SortableTh field="priceChangePercent">24h Change (%)</SortableTh>
@@ -8752,6 +8898,29 @@ latestRSI,
                   <span className="text-[10px] text-gray-400">Resistance: {d.resistance !== null ? d.resistance.toPrecision(8) : 'N/A'}</span>
                   <span className="text-[9px] text-gray-500">Resistance swing candle: {fmtStructureTime(d.resistanceCandleTime)} – {fmtStructureTime(d.resistanceCandleCloseTime)}</span>
                   <span className="text-[10px] text-gray-400">Support holding: {d.bullishSupportHolding ? 'YES' : 'NO'} · Resistance holding: {d.bearishResistanceHolding ? 'YES' : 'NO'}</span>
+                </div>;
+              })()}
+            </td>
+            <td className="px-2 py-2 text-center align-top min-w-[230px] border-b border-gray-700">
+              {(() => {
+                const current = s.currentSessionRsi14Extremes;
+                const previous = s.previousSessionRsi14Extremes;
+                const fmtRsiTime = (value: number | null) => value !== null && Number.isFinite(value)
+                  ? PHILIPPINE_DATE_TIME_FORMATTER.format(new Date(value)) + ' PH' : 'N/A';
+                const renderExtreme = (label: string, data: any) => (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[9px] text-gray-500">{label} · {data?.sampleCount ?? 0} completed candles</span>
+                    <span className="text-green-300 tabular-nums">Highest: {data?.max !== null && data?.max !== undefined ? Number(data.max).toFixed(2) : 'N/A'}</span>
+                    <span className="text-[9px] text-gray-500">Time: {fmtRsiTime(data?.maxTime ?? null)}</span>
+                    <span className="text-red-300 tabular-nums">Lowest: {data?.min !== null && data?.min !== undefined ? Number(data.min).toFixed(2) : 'N/A'}</span>
+                    <span className="text-[9px] text-gray-500">Time: {fmtRsiTime(data?.minTime ?? null)}</span>
+                  </div>
+                );
+                return <div className="flex flex-col gap-2 leading-tight">
+                  {renderExtreme('CURRENT 08:00–08:00 PH', current)}
+                  <div className="border-t border-gray-700 pt-1">
+                    {renderExtreme('PREVIOUS 08:00–08:00 PH', previous)}
+                  </div>
                 </div>;
               })()}
             </td>
