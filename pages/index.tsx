@@ -1371,6 +1371,7 @@ type DailyRsiStructureResult = {
   bullishAligned: boolean;
   bearishAligned: boolean;
   structureBroken: boolean;
+  supportAboveResistance: boolean;
   status: string;
   support: number | null;
   resistance: number | null;
@@ -1386,6 +1387,7 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
     available: false, rsi: null, zone: 'N/A', rsiConsolidating: false,
     rsiHolding: false, bullishSupportHolding: false, bearishResistanceHolding: false,
     bullishAligned: false, bearishAligned: false, structureBroken: false,
+    supportAboveResistance: false,
     status: '1D DATA UNAVAILABLE', support: null, resistance: null,
     supportCandleTime: null, supportCandleCloseTime: null,
     resistanceCandleTime: null, resistanceCandleCloseTime: null,
@@ -1477,6 +1479,10 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
   const bearishAligned = rsiHoldingBear && rsiConsolidating && bearishResistanceHolding;
   const structureBroken = (rsiHoldingBull && bullishStructureBroken) ||
     (rsiHoldingBear && bearishStructureBroken);
+  // Inverted swing levels: the projected support value is numerically above resistance.
+  // Require both levels to be valid; missing levels must never match this filter.
+  const supportAboveResistance = Number.isFinite(support) && Number.isFinite(resistance) &&
+    support !== null && resistance !== null && support > resistance;
   const status = bullishAligned ? 'BULLISH RSI + SUPPORT HOLDING'
     : bearishAligned ? 'BEARISH RSI + RESISTANCE HOLDING'
     : rsiHoldingBull && !bullishSupportHolding ? 'BULLISH RSI — SUPPORT NOT CONFIRMED'
@@ -1487,7 +1493,7 @@ function calculateDailyRsiStructureHolding(candles: Candle[], now = Date.now()):
   return {
     available: true, rsi, zone, rsiConsolidating, rsiHolding,
     bullishSupportHolding, bearishResistanceHolding, bullishAligned, bearishAligned,
-    structureBroken, status, support, resistance,
+    structureBroken, supportAboveResistance, status, support, resistance,
     supportCandleTime, supportCandleCloseTime,
     resistanceCandleTime, resistanceCandleCloseTime,
     candlesAboveOrBelowCount: zone === 'ABOVE_50' ? aboveCount : zone === 'BELOW_50' ? belowCount : 0
@@ -2572,7 +2578,7 @@ const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | '
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
 const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
 const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
-const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'na'>('all');
+const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'support-above-resistance' | 'na'>('all');
 const [sessionRsiExtremeFilter, setSessionRsiExtremeFilter] = useState<'all' | 'current-low-30' | 'current-high-70' | 'previous-low-30' | 'previous-high-70' | 'na'>('all');
 const [previousDivergence15mFilter, setPreviousDivergence15mFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
 const [previousDivergence2hFilter, setPreviousDivergence2hFilter] = useState<'all' | 'bullish' | 'bearish' | 'none' | 'both' | 'na'>('all');
@@ -2809,6 +2815,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (dailyRsiStructureFilter === 'support-holding' && dailyRsiStructure?.bullishSupportHolding !== true) return false;
     if (dailyRsiStructureFilter === 'resistance-holding' && dailyRsiStructure?.bearishResistanceHolding !== true) return false;
     if (dailyRsiStructureFilter === 'structure-broken' && dailyRsiStructure?.structureBroken !== true) return false;
+    if (dailyRsiStructureFilter === 'support-above-resistance' && dailyRsiStructure?.supportAboveResistance !== true) return false;
     if (dailyRsiStructureFilter !== 'na' && dailyRsiStructure?.available !== true) return false;
   }
 
@@ -7993,6 +8000,7 @@ latestRSI,
           <option value="support-holding">Bullish Support Holding</option>
           <option value="resistance-holding">Bearish Resistance Holding</option>
           <option value="structure-broken">RSI Holding but Structure Broken</option>
+          <option value="support-above-resistance">Inverted Levels — Support Above Resistance</option>
           <option value="na">1D Data Unavailable</option>
         </select>
         <span className="text-xs text-gray-400">Completed 1D candles only · RSI14 uses 10 recent values · no additional Binance requests.</span>
