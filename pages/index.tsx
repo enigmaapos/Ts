@@ -2578,6 +2578,7 @@ const [mtfTrendDirectionFilter, setMtfTrendDirectionFilter] = useState<'all' | '
 const [dailyTrendDirectionFilter, setDailyTrendDirectionFilter] = useState<'all' | 'bullish' | 'bearish' | 'na'>('all');
 const [dailyBoxBaseFilter, setDailyBoxBaseFilter] = useState<'all' | 'found' | 'bullish' | 'bearish' | 'confirmed' | 'expansion' | 'none' | 'na'>('all');
 const [dailyBoxPriceLocationFilter, setDailyBoxPriceLocationFilter] = useState<'all' | 'above' | 'inside' | 'below'>('all');
+const [dailyBoxExtremeCandleFilter, setDailyBoxExtremeCandleFilter] = useState<'all' | 'same-candle'>('all');
 const [dailyRsiStructureFilter, setDailyRsiStructureFilter] = useState<'all' | 'bullish-aligned' | 'bearish-aligned' | 'rsi-above' | 'rsi-below' | 'rsi-consolidating' | 'support-holding' | 'resistance-holding' | 'structure-broken' | 'na'>('all');
 const [dailyInvertedLevelsFilter, setDailyInvertedLevelsFilter] = useState<'all' | 'support-above-resistance' | 'normal' | 'na'>('all');
 const [sessionRsiExtremeFilter, setSessionRsiExtremeFilter] = useState<'all' | 'current-low-30' | 'current-high-70' | 'previous-low-30' | 'previous-high-70' | 'na'>('all');
@@ -2802,6 +2803,19 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     const expectedLocation = dailyBoxPriceLocationFilter === 'above' ? 'ABOVE BOX HIGH'
       : dailyBoxPriceLocationFilter === 'below' ? 'BELOW BOX LOW' : 'INSIDE BOX';
     if (dailyBox?.priceLocation !== expectedLocation) return false;
+  }
+  // Match 1D boxes whose highest and lowest prices were formed by the same
+  // completed daily candle. Compare candle open and close times, not prices.
+  if (dailyBoxExtremeCandleFilter !== 'all') {
+    const hasBothExtremeTimes = Number.isFinite(dailyBox?.highCandleTime) &&
+      Number.isFinite(dailyBox?.lowCandleTime) &&
+      Number.isFinite(dailyBox?.highCandleCloseTime) &&
+      Number.isFinite(dailyBox?.lowCandleCloseTime);
+    const sameExtremeCandle = hasBothExtremeTimes &&
+      dailyBox.highCandleTime === dailyBox.lowCandleTime &&
+      dailyBox.highCandleCloseTime === dailyBox.lowCandleCloseTime;
+    if (!hasBothExtremeTimes) return false;
+    if (dailyBoxExtremeCandleFilter === 'same-candle' && !sameExtremeCandle) return false;
   }
 
   // 1D RSI14 + price-structure holding is independent of the Box Base filters.
@@ -7958,7 +7972,7 @@ latestRSI,
     <details className="border border-cyan-800 rounded-lg p-3 bg-gray-900">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-cyan-300">
         <span>📦 1D Box Base Filter</span>
-        <span className="text-xs font-normal text-gray-400">{(dailyBoxBaseFilter !== 'all' ? 1 : 0) + (dailyBoxPriceLocationFilter !== 'all' ? 1 : 0)} active</span>
+        <span className="text-xs font-normal text-gray-400">{(dailyBoxBaseFilter !== 'all' ? 1 : 0) + (dailyBoxPriceLocationFilter !== 'all' ? 1 : 0) + (dailyBoxExtremeCandleFilter !== 'all' ? 1 : 0)} active</span>
       </summary>
       <div className="pt-3 flex flex-wrap items-center gap-2">
         <select
@@ -7987,7 +8001,16 @@ latestRSI,
           <option value="inside">Inside Box</option>
           <option value="below">Below Box Low</option>
         </select>
-        <span className="text-xs text-gray-400">Price location uses the current ticker price. Both filters run locally; no additional Binance scan is triggered.</span>
+        <select
+          value={dailyBoxExtremeCandleFilter}
+          onChange={(event) => { setDailyBoxExtremeCandleFilter(event.target.value as typeof dailyBoxExtremeCandleFilter); setTablePage(0); }}
+          className="max-w-full rounded border border-cyan-700 bg-gray-800 px-3 py-2 text-sm text-white"
+          aria-label="Filter 1D Box Base by whether its high and low occurred in the same daily candle"
+        >
+          <option value="all">All High / Low Candle Dates</option>
+          <option value="same-candle">High &amp; Low in the Same Candle</option>
+        </select>
+        <span className="text-xs text-gray-400">Price location uses the current ticker price. All three filters run locally; no additional Binance scan is triggered.</span>
       </div>
     </details>
 
@@ -8095,6 +8118,7 @@ latestRSI,
           setMarketCategoryFilter('all');
           setDailyBoxBaseFilter('all');
           setDailyBoxPriceLocationFilter('all');
+          setDailyBoxExtremeCandleFilter('all');
           setDailyRsiStructureFilter('all');
           setDailyInvertedLevelsFilter('all');
           setSessionRsiExtremeFilter('all');
@@ -8909,12 +8933,24 @@ latestRSI,
                 const fmtTime = (value: number | null) => value
                   ? PHILIPPINE_DATE_TIME_FORMATTER.format(new Date(value)) + ' PH'
                   : 'N/A';
+                const sameExtremeCandle = Number.isFinite(b.highCandleTime) &&
+                  Number.isFinite(b.lowCandleTime) &&
+                  Number.isFinite(b.highCandleCloseTime) &&
+                  Number.isFinite(b.lowCandleCloseTime) &&
+                  b.highCandleTime === b.lowCandleTime &&
+                  b.highCandleCloseTime === b.lowCandleCloseTime;
                 return <div className="flex flex-col gap-1 leading-tight">
                   <strong className={color}>{b.status}</strong>
                   <span className="text-white tabular-nums">High: {Number(b.boxHigh).toPrecision(8)}</span>
-                  <span className="text-[9px] text-gray-400">High candle: {fmtTime(b.highCandleTime)} – {fmtTime(b.highCandleCloseTime)}</span>
                   <span className="text-white tabular-nums">Low: {Number(b.boxLow).toPrecision(8)}</span>
-                  <span className="text-[9px] text-gray-400">Low candle: {fmtTime(b.lowCandleTime)} – {fmtTime(b.lowCandleCloseTime)}</span>
+                  {sameExtremeCandle ? (
+                    <span className="text-[9px] text-gray-400">High &amp; Low candle: {fmtTime(b.highCandleTime)} – {fmtTime(b.highCandleCloseTime)}</span>
+                  ) : (
+                    <>
+                      <span className="text-[9px] text-gray-400">High candle: {fmtTime(b.highCandleTime)} – {fmtTime(b.highCandleCloseTime)}</span>
+                      <span className="text-[9px] text-gray-400">Low candle: {fmtTime(b.lowCandleTime)} – {fmtTime(b.lowCandleCloseTime)}</span>
+                    </>
+                  )}
                   <span className="text-[9px] text-gray-400">Range: {Number(b.rangePercent).toFixed(2)}% · {b.candleCount} candles</span>
                   <span className="text-[9px] text-gray-300">Live: {b.recentPrice !== null ? Number(b.recentPrice).toPrecision(8) : 'N/A'} · {b.priceLocation}</span>
                   <span className="text-[9px] text-gray-400">Closes beyond box: {b.breakoutCloseCount} · Confirmed: {b.confirmed ? 'YES' : 'NO'} · Expansion: {b.expansion ? 'YES' : 'NO'} · Retest: {b.retest ? 'YES' : 'NO'}</span>
