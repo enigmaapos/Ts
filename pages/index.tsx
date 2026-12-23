@@ -62,6 +62,44 @@ function isEMA14InsideRange(ema14Arr: number[], ema70Arr: number[], ema200Arr: n
   return results;
 }
 
+// EMA50 position between EMA100 and EMA200.
+// Uses the same strict, order-independent range logic as the existing 15m EMA14 filter.
+function isEMA50InsideEMA100EMA200Range(
+  ema50Arr: number[],
+  ema100Arr: number[],
+  ema200Arr: number[],
+  lookback: number = 5
+) {
+  const results: Array<{
+    candleIndex: number;
+    inside: boolean;
+    ema50: number;
+    ema100: number;
+    ema200: number;
+  }> = [];
+  const start = Math.max(0, ema50Arr.length - lookback);
+  const end = Math.min(ema50Arr.length, ema100Arr.length, ema200Arr.length);
+
+  for (let i = start; i < end; i++) {
+    const val50 = ema50Arr[i];
+    const val100 = ema100Arr[i];
+    const val200 = ema200Arr[i];
+    if (!Number.isFinite(val50) || !Number.isFinite(val100) || !Number.isFinite(val200)) continue;
+
+    const lower = Math.min(val100, val200);
+    const upper = Math.max(val100, val200);
+    results.push({
+      candleIndex: i,
+      inside: val50 > lower && val50 < upper,
+      ema50: val50,
+      ema100: val100,
+      ema200: val200,
+    });
+  }
+
+  return results;
+}
+
 function detectClosedDailyReversal(candles: Candle[]) {
   const completed = candles.filter(c => Number.isFinite(c.closeTime) && c.closeTime <= Date.now());
   if (completed.length < 205) return { available: false, pattern: 'INSUFFICIENT 1D DATA', direction: 'NONE', score: null, status: 'NO DATA', candleTime: null, close: null, rsi14: null, ema14: null, ema50: null, ema200: null, volumeRatio: null, wickRatio: null, reason: 'Need at least 205 completed daily candles for EMA200 context.' };
@@ -2544,6 +2582,7 @@ const [previous8amPhCloseFilter, setPrevious8amPhCloseFilter] = useState<'all' |
 const [lagged8amPhCloseFilter, setLagged8amPhCloseFilter] = useState<'all' | 'above' | 'below' | 'equal' | 'na'>('all');
 const [ph0745CandlePatternFilter, setPh0745CandlePatternFilter] = useState<'all' | 'DOJI' | 'SPINNING TOP' | 'BULLISH CANDLE' | 'BEARISH CANDLE' | 'NO DATA'>('all');
 const [ema14InsideEMA70EMA200Filter, setEma14InsideEMA70EMA200Filter] = useState<'all' | 'inside' | 'outside' | 'na'>('all');
+const [ema50InsideEMA100EMA200Filter, setEma50InsideEMA100EMA200Filter] = useState<'all' | 'inside' | 'outside' | 'na'>('all');
 const [eupStageFilter, setEupStageFilter] = useState<'all' | 'watch' | 'accumulation' | 'strong' | 'exceptional' | 'not-broken' | 'pre-breakout' | 'developing' | 'confirmed' | 'breakdown'>('all');
 const [accumulationFilter, setAccumulationFilter] = useState<'all' | 'confirmed' | 'strong' | 'early-15m' | 'multi-timeframe'>('all');
 const [weakPumpDumpFilter, setWeakPumpDumpFilter] = useState<'all' | 'pump-no-strong' | 'dump-no-strong'>('all');
@@ -3051,6 +3090,21 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
       (!ema14PositionAvailable || latestEMA14Position.inside !== false)) return false;
   if (ema14InsideEMA70EMA200Filter === 'na' && ema14PositionAvailable) return false;
 
+  // EMA50 position filter mirrors the existing 15m EMA14 position filter.
+  // "Inside" is strictly between EMA100 and EMA200, regardless of their order.
+  const latestEMA50Position = Array.isArray(s.ema50InsideResults)
+    ? s.ema50InsideResults[s.ema50InsideResults.length - 1]
+    : null;
+  const ema50PositionAvailable = Boolean(latestEMA50Position) &&
+    Number.isFinite(latestEMA50Position?.ema50) &&
+    Number.isFinite(latestEMA50Position?.ema100) &&
+    Number.isFinite(latestEMA50Position?.ema200);
+  if (ema50InsideEMA100EMA200Filter === 'inside' &&
+      (!ema50PositionAvailable || latestEMA50Position.inside !== true)) return false;
+  if (ema50InsideEMA100EMA200Filter === 'outside' &&
+      (!ema50PositionAvailable || latestEMA50Position.inside !== false)) return false;
+  if (ema50InsideEMA100EMA200Filter === 'na' && ema50PositionAvailable) return false;
+
   // Today PH color filter is independent from the rolling 24h price-change filter.
   if (todayPhChangeFilter !== 'all') {
     const todayChange = s.todayChangePercent;
@@ -3142,7 +3196,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
-  ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
+  ema14InsideEMA70EMA200Filter, ema50InsideEMA100EMA200Filter, foundationConditionFilter, tradeSetupFilter,
   rsi14Filter, touchedEMA200Filter,
   touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
   ema70200CrossFilter
@@ -3368,7 +3422,7 @@ useEffect(() => {
   setDailyReversalPage(0);
 }, [searchTerm, coinListView, favorites, trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, timeframe,
     marketCategoryFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, previous8amPhCloseFilter, lagged8amPhCloseFilter,
-    ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, foundationConditionFilter, tradeSetupFilter,
+    ph0745CandlePatternFilter, ema14InsideEMA70EMA200Filter, ema50InsideEMA100EMA200Filter, foundationConditionFilter, tradeSetupFilter,
     fundingRateFilter, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
@@ -5770,7 +5824,8 @@ console.log({
   isDoubleBottomFailure
 });
 
-const ema14InsideResults = isEMA14InsideRange(ema14, ema70, ema200, 5);	      
+const ema14InsideResults = isEMA14InsideRange(ema14, ema70, ema200, 5);
+const ema50InsideResults = isEMA50InsideEMA100EMA200Range(ema50, ema100, ema200, 5);	      
 
 const gap = getCurrentEMAGapPercentage(closes, 14, 70);
 const gap1 = getCurrentEMAGapPercentage(closes, 70, 200);	      
@@ -6687,6 +6742,7 @@ latestRSI,
   failedBearishBreak,
   failedBullishBreak,
 		ema14InsideResults,
+        ema50InsideResults,
 		ema14InsideResultsCount: summaryCounts.ema14InsideResultsCount,
 		gap,
 		gap1,
@@ -7500,7 +7556,7 @@ latestRSI,
             <button
               key={value}
               type="button"
-              onClick={() => setEma14InsideEMA70EMA200Filter(value)}
+              onClick={() => { setEma14InsideEMA70EMA200Filter(value); setTablePage(0); }}
               aria-pressed={active}
               className={`px-3 py-1.5 rounded border font-semibold transition-colors ${active ? activeClass : inactiveClass}`}
             >
@@ -7512,7 +7568,64 @@ latestRSI,
       <p className="text-xs text-gray-500 mt-1">
         Uses the latest 15m EMA values. EMA14 must be strictly between EMA70 and EMA200; the EMA70/EMA200 order does not matter. This filter is independent of other scanner filters.
       </p>
+    </div> 
+
+    {/* EMA50 position relative to EMA100 and EMA200 — latest 15m candle */}
+    <div>
+      <p className="text-gray-400 mb-2 font-semibold">15m EMA50 Position Between EMA100–EMA200:</p>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['all', 'All'],
+          ['inside', 'EMA50 Inside'],
+          ['outside', 'EMA50 Outside'],
+          ['na', 'No Data'],
+        ] as const).map(([value, label]) => {
+          const count = value === 'all'
+            ? signals.length
+            : signals.filter((item) => {
+                const rows = Array.isArray(item.ema50InsideResults) ? item.ema50InsideResults : [];
+                const latest = rows[rows.length - 1];
+                const available = latest &&
+                  Number.isFinite(latest.ema50) &&
+                  Number.isFinite(latest.ema100) &&
+                  Number.isFinite(latest.ema200);
+                if (value === 'na') return !available;
+                if (!available) return false;
+                return value === 'inside' ? latest.inside === true : latest.inside === false;
+              }).length;
+          const active = ema50InsideEMA100EMA200Filter === value;
+          const activeClass = value === 'inside'
+            ? 'bg-emerald-600 text-white border-emerald-400'
+            : value === 'outside'
+              ? 'bg-sky-600 text-white border-sky-400'
+              : value === 'na'
+                ? 'bg-gray-600 text-white border-gray-400'
+                : 'bg-indigo-600 text-white border-indigo-400';
+          const inactiveClass = value === 'inside'
+            ? 'bg-gray-800 text-emerald-300 border-emerald-700 hover:bg-gray-700'
+            : value === 'outside'
+              ? 'bg-gray-800 text-sky-300 border-sky-700 hover:bg-gray-700'
+              : value === 'na'
+                ? 'bg-gray-800 text-gray-300 border-gray-600 hover:bg-gray-700'
+                : 'bg-gray-800 text-indigo-300 border-indigo-700 hover:bg-gray-700';
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => { setEma50InsideEMA100EMA200Filter(value); setTablePage(0); }}
+              aria-pressed={active}
+              className={`px-3 py-1.5 rounded border font-semibold transition-colors ${active ? activeClass : inactiveClass}`}
+            >
+              {label} ({count})
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-gray-500 mt-1">
+        Uses the latest 15m EMA values. EMA50 is inside only when it is strictly between EMA100 and EMA200, regardless of which EMA is higher. Uses the same calculation and availability rules as the EMA14 / EMA70–200 filter.
+      </p>
     </div>
+
 
     {/* 🧭 15m Trade Setup Filter */}
     <div>
@@ -8139,6 +8252,7 @@ latestRSI,
           setLagged8amPhCloseFilter('all');
           setPh0745CandlePatternFilter('all');
           setEma14InsideEMA70EMA200Filter('all');
+          setEma50InsideEMA100EMA200Filter('all');
           setFoundationConditionFilter('all');
           setTradeSetupFilter('all');
           setAccumulationFilter('all');
