@@ -2869,8 +2869,9 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
     if (mtfAlignmentFilter === 'na') {
       if (mtfDataComplete) return false;
     } else {
-      if (mtfAlignedCount !== Number(mtfAlignmentFilter)) return false;
-      if (mtfAlignmentFilter === '5' && !mtfDataComplete) return false;
+      // A numeric alignment count is meaningful only when all five timeframe
+      // results are present. Missing rows must not be counted as unaligned.
+      if (!mtfDataComplete || mtfAlignedCount !== Number(mtfAlignmentFilter)) return false;
     }
   }
 
@@ -2964,12 +2965,15 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   }
 
   if (mtfTrendDirectionFilter !== 'all') {
-    const availableTrends = mtfItems.map((item) => item?.mainTrend).filter((trend) => trend === 'bullish' || trend === 'bearish');
-    const trendsComplete = availableTrends.length === mtfItems.length;
+    const availableTrends = mtfItems.map((item) => item?.mainTrend);
+    const trendsComplete = availableTrends.length === mtfItems.length &&
+      availableTrends.every((trend) => trend === 'bullish' || trend === 'bearish');
     if (mtfTrendDirectionFilter === 'na') {
       if (trendsComplete) return false;
     } else {
-      if (availableTrends.length === 0) return false;
+      // Bullish, bearish and mixed are classifications of the complete five-TF
+      // set. Partial data is unavailable, not a mixed market condition.
+      if (!trendsComplete) return false;
       const allBullish = availableTrends.every((trend) => trend === 'bullish');
       const allBearish = availableTrends.every((trend) => trend === 'bearish');
       if (mtfTrendDirectionFilter === 'bullish' && !allBullish) return false;
@@ -3134,7 +3138,7 @@ const filteredSignals = useMemo(() => signals.filter((s) => {
   fundingRateFilter, fundingRates, mtfAlignmentFilter, mtfTrendDirectionFilter, dailyTrendDirectionFilter,
   previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
-  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyRsiStructureFilter, sessionRsiExtremeFilter,
+  dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter, dailyBoxExtremeCandleFilter, dailyRsiStructureFilter, dailyInvertedLevelsFilter, sessionRsiExtremeFilter,
   rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
   previous8amPhCloseFilter, lagged8amPhCloseFilter, timeframe,
   trendFilters, signalFilter, weakPumpDumpFilter, accumulationFilter, priceChange24hFilter, msiFilter, todayPhChangeFilter, ph0745CandlePatternFilter,
@@ -3192,7 +3196,7 @@ const filteredAndSortedSignals = useMemo(() => {
     return symbolTieBreak || (a.index - b.index);
   });
   return decorated.map(item => item.signal);
-}, [filteredSignals, sortField, sortOrder, accumulationFilter, weakPumpDumpFilter, accumulationSortOrder, weakPumpDumpSortOrder]);
+}, [filteredSignals, fundingRates, sortField, sortOrder, accumulationFilter, weakPumpDumpFilter, accumulationSortOrder, weakPumpDumpSortOrder]);
 
 const eupRows = useMemo(() => {
   // EUP inherits the complete Main Scanner filter pipeline. This keeps both
@@ -3369,6 +3373,7 @@ useEffect(() => {
     previousDivergence15mFilter, previousDivergence2hFilter, previousDivergence4hFilter, previousDivergence1dFilter, previousDivergence1MFilter,
   previousBreakout15mFilter, previousBreakout2hFilter, previousBreakout4hFilter, previousBreakout1dFilter, previousBreakout1MFilter, currentMonthlyBreakout1MFilter,
     dailyBullishDivergenceFilter, dailyBearishDivergenceFilter, dailyBoxBaseFilter, dailyBoxPriceLocationFilter,
+    dailyBoxExtremeCandleFilter, dailyRsiStructureFilter, dailyInvertedLevelsFilter, sessionRsiExtremeFilter,
     rsi14Change15mFilter, rsi14Change2hFilter, rsi14Change4hFilter, rsi14Change1dFilter, rsi14Change1MFilter,
     rsi14Filter, touchedEMA200Filter, touchedEMA100Filter, touchedEMA200PreviousFilter, touchedEMA100PreviousFilter,
     ema70200CrossFilter, accumulationSortOrder, weakPumpDumpSortOrder, sortField, sortOrder]);
@@ -8124,6 +8129,11 @@ latestRSI,
           setSessionRsiExtremeFilter('all');
           setSortField('symbol');
           setSortOrder('asc');
+          setAccumulationSortOrder('desc');
+          setWeakPumpDumpSortOrder('desc');
+          setEupPriceChangeSort('none');
+          setPossibleReversalSortOrder('desc');
+          setConfirmedReversalSortOrder('desc');
           setTodayPhChangeFilter('all');
           setPrevious8amPhCloseFilter('all');
           setLagged8amPhCloseFilter('all');
