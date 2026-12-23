@@ -3498,14 +3498,25 @@ const visibleDailyReversalRows = useMemo(() => pageSlice(dailyReversalRows, dail
 
 
 
-const downloadScannerData = (format: 'csv' | 'json') => {
-  if (!signals.length) return;
+const downloadScannerData = (format: 'csv' | 'json', symbolFilter?: string) => {
+  const exportSignals = symbolFilter
+    ? signals.filter((item: any) => String(item?.symbol ?? '').toUpperCase() === symbolFilter.toUpperCase())
+    : signals;
+  if (!exportSignals.length) return;
   const exportedAt = new Date().toISOString();
+  const exportFundingRates = symbolFilter
+    ? { [symbolFilter]: fundingRates[symbolFilter] }
+    : fundingRates;
   let content = '';
   let mimeType = 'text/plain;charset=utf-8';
   let extension = format;
   if (format === 'json') {
-    content = JSON.stringify({ exportedAt, timezone: 'Asia/Manila', timeframe, count: signals.length, fundingRates, signals }, null, 2);
+    content = JSON.stringify({
+      exportedAt, timezone: 'Asia/Manila', timeframe,
+      scope: symbolFilter ? 'single-symbol' : 'all-analyzed-symbols',
+      symbol: symbolFilter ?? null, count: exportSignals.length,
+      fundingRates: exportFundingRates, signals: exportSignals
+    }, null, 2);
     mimeType = 'application/json;charset=utf-8';
   } else {
     const headers = [
@@ -3519,7 +3530,7 @@ const downloadScannerData = (format: 'csv' | 'json') => {
       const raw = value === null || value === undefined ? '' : String(value);
       return `"${raw.replace(/"/g, '""')}"`;
     };
-    const rows = signals.map((item: any) => [
+    const rows = exportSignals.map((item: any) => [
       item.symbol, timeframe, item.currentPrice, item.priceChangePercent, item.latestRSI,
       item.ema14, item.ema50, item.ema70, item.ema100, item.ema200,
       fundingRates[item.symbol], item.previousSessionHigh, item.previousSessionLow,
@@ -3535,7 +3546,8 @@ const downloadScannerData = (format: 'csv' | 'json') => {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `binance-futures-${timeframe}-snapshot-${exportedAt.replace(/[:.]/g, '-')}.${extension}`;
+  const scopeName = symbolFilter ? `${symbolFilter}-` : '';
+  anchor.download = `binance-futures-${scopeName}${timeframe}-snapshot-${exportedAt.replace(/[:.]/g, '-')}.${extension}`;
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
@@ -8917,15 +8929,40 @@ latestRSI,
     {globalSymbolSearchResults.length > 0 ? (
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {globalSymbolSearchResults.map((result) => (
-          <div key={result.symbol} className="flex min-w-0 items-center justify-between gap-2 rounded border border-gray-700 bg-gray-800 px-3 py-2">
-            <span className="truncate text-sm font-semibold text-white">{result.symbol}</span>
-            <span className={`shrink-0 rounded px-2 py-1 text-[10px] font-semibold ${
-              result.status === 'ANALYZED'
-                ? 'bg-green-900/60 text-green-300'
-                : result.status === 'WAITING FOR ANALYSIS'
-                  ? 'bg-yellow-900/60 text-yellow-300'
-                  : 'bg-orange-900/60 text-orange-300'
-            }`}>{result.status}</span>
+          <div key={result.symbol} className="flex min-w-0 flex-col gap-2 rounded border border-gray-700 bg-gray-800 px-3 py-2">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <span className="truncate text-sm font-semibold text-white">{result.symbol}</span>
+              <span className={`shrink-0 rounded px-2 py-1 text-[10px] font-semibold ${
+                result.status === 'ANALYZED'
+                  ? 'bg-green-900/60 text-green-300'
+                  : result.status === 'WAITING FOR ANALYSIS'
+                    ? 'bg-yellow-900/60 text-yellow-300'
+                    : 'bg-orange-900/60 text-orange-300'
+              }`}>{result.status}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" disabled={!result.analyzed}
+                onClick={() => {
+                  setSimilarityReferenceSymbol(result.symbol);
+                  setSimilarityPanelExpanded(true);
+                }}
+                className="rounded border border-cyan-700 bg-cyan-950/60 px-2 py-1 text-[10px] text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+                title={result.analyzed ? `Compare ${result.symbol} with other analyzed coins` : 'Wait until this symbol has completed scanner analysis'}>
+                Compare similar coins
+              </button>
+              <button type="button" disabled={!result.analyzed}
+                onClick={() => downloadScannerData('csv', result.symbol)}
+                className="rounded border border-emerald-700 bg-emerald-950/60 px-2 py-1 text-[10px] text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
+                title="Export this symbol's analyzed snapshot as CSV">
+                Export CSV
+              </button>
+              <button type="button" disabled={!result.analyzed}
+                onClick={() => downloadScannerData('json', result.symbol)}
+                className="rounded border border-sky-700 bg-sky-950/60 px-2 py-1 text-[10px] text-sky-200 disabled:cursor-not-allowed disabled:opacity-40"
+                title="Export this symbol's analyzed snapshot as JSON">
+                Export JSON
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -8937,7 +8974,7 @@ latestRSI,
       </p>
     )}
     <p className="mt-2 text-[11px] text-gray-500">
-      Direct symbol search temporarily bypasses favorites, category, and technical filters. Clearing the search restores your previous filter settings. Search uses the already-loaded contract list and adds no API requests.
+      Search results now connect directly to Coin Similarity and single-symbol CSV/JSON export. These actions are enabled only after the symbol has completed its normal scanner analysis. Search and comparison reuse existing data and add no Binance requests.
     </p>
   </div>
 )}
