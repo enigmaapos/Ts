@@ -1,24 +1,39 @@
 import { useEffect, useState, useMemo, useDeferredValue, useRef } from "react";
 
 function calculateEMA(data: number[], period: number) {
+  if (!Array.isArray(data) || !Number.isInteger(period) || period < 1) return [];
   const k = 2 / (period + 1);
   const ema: number[] = [];
   let previousEma: number | null = null;
+  let seedSum = 0;
 
   for (let i = 0; i < data.length; i++) {
+    const value = Number(data[i]);
+    if (!Number.isFinite(value)) {
+      ema.push(NaN);
+      previousEma = null;
+      seedSum = 0;
+      continue;
+    }
     if (i < period - 1) {
+      seedSum += value;
       ema.push(NaN);
       continue;
     }
-    if (i === period - 1) {
-      const sma = data.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
-      previousEma = sma;
+    if (i === period - 1 || previousEma === null) {
+      // Standard EMA initialization: the first valid EMA is the period SMA.
+      // Do not smooth the seed candle a second time.
+      if (i === period - 1) seedSum += value;
+      else seedSum = value;
+      previousEma = i === period - 1
+        ? seedSum / period
+        : value;
+      ema.push(previousEma);
+      continue;
     }
-    if (previousEma !== null) {
-      const currentEma = data[i] * k + previousEma * (1 - k);
-      ema.push(currentEma);
-      previousEma = currentEma;
-    }
+    const currentEma = value * k + previousEma * (1 - k);
+    ema.push(currentEma);
+    previousEma = currentEma;
   }
   return ema;
 }
@@ -31,34 +46,28 @@ function getCurrentEMAGapPercentage(data: number[], periodShort: number, periodL
   const lastLong = emaLong[emaLong.length - 1];
 
   // Ensure values are valid numbers
-  if (isNaN(lastShort) || isNaN(lastLong)) return null;
+  if (!Number.isFinite(lastShort) || !Number.isFinite(lastLong) || lastLong === 0) return null;
 
   const gapPercentage = ((lastShort - lastLong) / lastLong) * 100;
   return gapPercentage;
 }
 
 function isEMA14InsideRange(ema14Arr: number[], ema70Arr: number[], ema200Arr: number[], lookback: number = 5) {
-  const results = [];
+  const results: Array<{ candleIndex: number; inside: boolean; ema14: number; ema70: number; ema200: number }> = [];
+  const end = Math.min(ema14Arr.length, ema70Arr.length, ema200Arr.length);
+  const safeLookback = Number.isFinite(lookback) ? Math.max(1, Math.floor(lookback)) : 5;
+  const start = Math.max(0, end - safeLookback);
 
-  for (let i = ema14Arr.length - lookback; i < ema14Arr.length; i++) {
+  for (let i = start; i < end; i++) {
     const val14 = ema14Arr[i];
     const val70 = ema70Arr[i];
     const val200 = ema200Arr[i];
+    if (!Number.isFinite(val14) || !Number.isFinite(val70) || !Number.isFinite(val200)) continue;
 
     const lower = Math.min(val70, val200);
     const upper = Math.max(val70, val200);
-
-      const inside = val14 > lower && val14 < upper;
-
-    results.push({
-      candleIndex: i,
-      inside,
-      ema14: val14,
-      ema70: val70,
-      ema200: val200,
-    });
+    results.push({ candleIndex: i, inside: val14 > lower && val14 < upper, ema14: val14, ema70: val70, ema200: val200 });
   }
-
   return results;
 }
 
@@ -160,42 +169,46 @@ function detectClosedDailyReversal(candles: Candle[]) {
 }
 
 function calculateRSI(closes: number[], period = 3): number[] {
-  if (!Array.isArray(closes) || closes.length <= period) return [];
+  if (!Array.isArray(closes) || !Number.isInteger(period) || period < 1 || closes.length <= period) return [];
 
-  const rsi: number[] = [];
+  const rsi: number[] = new Array(closes.length).fill(NaN);
   let gains = 0;
   let losses = 0;
 
-  // Calculate initial average gain/loss
+  // Wilder's initial average gain/loss.
   for (let i = 1; i <= period; i++) {
-    const diff = closes[i] - closes[i - 1];
+    const diff = Number(closes[i]) - Number(closes[i - 1]);
+    if (!Number.isFinite(diff)) return rsi;
     if (diff > 0) gains += diff;
     else losses -= diff;
   }
 
   let avgGain = gains / period;
   let avgLoss = losses / period;
-  let rs = avgLoss === 0 ? Number.POSITIVE_INFINITY : avgGain / avgLoss;
-  rsi[period] = 100 - 100 / (1 + rs);
+  const toRsi = (gain: number, loss: number) => {
+    if (gain === 0 && loss === 0) return 50;
+    if (loss === 0) return 100;
+    if (gain === 0) return 0;
+    const rs = gain / loss;
+    return 100 - 100 / (1 + rs);
+  };
+  rsi[period] = toRsi(avgGain, avgLoss);
 
-  // Continue calculating RSI
+  // Continue using Wilder's smoothing; a flat market remains neutral at RSI 50.
   for (let i = period + 1; i < closes.length; i++) {
-    const diff = closes[i] - closes[i - 1];
+    const diff = Number(closes[i]) - Number(closes[i - 1]);
+    if (!Number.isFinite(diff)) {
+      rsi[i] = NaN;
+      avgGain = 0;
+      avgLoss = 0;
+      continue;
+    }
     const gain = diff > 0 ? diff : 0;
     const loss = diff < 0 ? -diff : 0;
-
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-
-    rs = avgLoss === 0 ? Number.POSITIVE_INFINITY : avgGain / avgLoss;
-    rsi[i] = 100 - 100 / (1 + rs);
+    rsi[i] = toRsi(avgGain, avgLoss);
   }
-
-  // Fill leading entries with NaN
-  for (let i = 0; i < period; i++) {
-    rsi[i] = NaN;
-  }
-
   return rsi;
 }
 
@@ -2481,6 +2494,11 @@ const PHILIPPINE_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-PH', {
 
 export default function Home() {
 const [signals, setSignals] = useState<any[]>([]);
+  // Coin similarity is a local snapshot comparison: it reuses the existing
+  // analyzed signal rows and never starts another Binance request cycle.
+  const [similarityPanelExpanded, setSimilarityPanelExpanded] = useState(false);
+  const [similarityReferenceSymbol, setSimilarityReferenceSymbol] = useState('');
+  const [similarityMinimumScore, setSimilarityMinimumScore] = useState(80);
   // Dedicated all-symbol 24H ticker snapshot: market breadth must not depend
   // on which technical-analysis batches have finished or on stale signal rows.
   const [marketBreadthTickerSnapshot, setMarketBreadthTickerSnapshot] = useState<any[]>([]);
@@ -2787,6 +2805,84 @@ const coinMsiBySymbol: Map<string, MSIResult> = useMemo(() => {
   }
   return bySymbol;
 }, [signals, fundingRates]);
+
+// Compare normalized technical snapshots, not raw token prices. This is a
+// similarity score (not a statistical return-correlation coefficient): each
+// feature contributes only when both coins have valid data.
+const coinSimilarityResults = useMemo(() => {
+  const reference = signals.find((item: any) => item?.symbol === similarityReferenceSymbol) ?? signals[0] ?? null;
+  if (!reference) return { referenceSymbol: '', rows: [] as any[] };
+
+  const makeFeatures = (item: any) => {
+    const toFiniteNumber = (value: any): number | null => {
+      if (value === null || value === undefined || value === '') return null;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+    const price = toFiniteNumber(item?.currentPrice);
+    const features: Record<string, number> = {};
+    const rsi = toFiniteNumber(item?.latestRSI);
+    if (rsi !== null && rsi >= 0 && rsi <= 100) features.rsi14 = rsi;
+    const change = toFiniteNumber(item?.priceChangePercent);
+    if (change !== null) features.change24h = change;
+    const emaFields: Array<[string, string]> = [
+      ['ema14', 'ema14'], ['ema50', 'ema50'], ['ema70', 'ema70'],
+      ['ema100', 'ema100'], ['ema200', 'ema200']
+    ];
+    if (price !== null && price > 0) {
+      for (const [key, field] of emaFields) {
+        const ema = toFiniteNumber(item?.[field]);
+        if (ema !== null && ema > 0) features[`priceVs${key}`] = ((price - ema) / price) * 100;
+      }
+      const sessionHigh = toFiniteNumber(item?.previousSessionHigh);
+      const sessionLow = toFiniteNumber(item?.previousSessionLow);
+      if (sessionHigh !== null && sessionLow !== null && sessionHigh > sessionLow) {
+        features.previousSessionRangePosition = (price - sessionLow) / (sessionHigh - sessionLow);
+      }
+    }
+    const funding = toFiniteNumber(fundingRates[item?.symbol]);
+    if (funding !== null) features.fundingRatePct = funding * 100;
+    return features;
+  };
+
+  const tolerances: Record<string, number> = {
+    rsi14: 20, change24h: 20,
+    priceVsema14: 5, priceVsema50: 5, priceVsema70: 5,
+    priceVsema100: 5, priceVsema200: 5,
+    previousSessionRangePosition: 0.5, fundingRatePct: 0.1
+  };
+  const referenceFeatures = makeFeatures(reference);
+  const rows = signals
+    .filter((item: any) => item?.symbol && item.symbol !== reference.symbol)
+    .map((item: any) => {
+      const candidateFeatures = makeFeatures(item);
+      let total = 0;
+      let matched = 0;
+      const matchedFeatures: string[] = [];
+      for (const key of Object.keys(tolerances)) {
+        const a = referenceFeatures[key];
+        const b = candidateFeatures[key];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const similarity = Math.max(0, 1 - Math.abs(a - b) / tolerances[key]);
+        total += similarity;
+        matched++;
+        if (similarity >= 0.7) matchedFeatures.push(key);
+      }
+      const score = matched >= 4 ? Math.round((total / matched) * 100) : null;
+      return {
+        symbol: item.symbol,
+        score,
+        matchedFeatureCount: matched,
+        matchedFeatures,
+        mainTrend: item?.mainTrend?.trend ?? 'unavailable',
+        referenceTrend: reference?.mainTrend?.trend ?? 'unavailable',
+        signal: item,
+      };
+    })
+    .filter((row: any) => row.score !== null)
+    .sort((a: any, b: any) => b.score - a.score || String(a.symbol).localeCompare(String(b.symbol)));
+  return { referenceSymbol: reference.symbol, rows };
+}, [signals, fundingRates, similarityReferenceSymbol]);
 
 // Global symbol lookup uses the already-loaded Binance active-contract universe.
 // It does not trigger candle/ticker requests and can show contracts still waiting
@@ -3401,6 +3497,50 @@ const visibleZoneTradeRows = useMemo(() => pageSlice(zoneTradeRows, zoneTradePag
 const visibleDailyReversalRows = useMemo(() => pageSlice(dailyReversalRows, dailyReversalPage), [dailyReversalRows, dailyReversalPage]);
 
 
+
+const downloadScannerData = (format: 'csv' | 'json') => {
+  if (!signals.length) return;
+  const exportedAt = new Date().toISOString();
+  let content = '';
+  let mimeType = 'text/plain;charset=utf-8';
+  let extension = format;
+  if (format === 'json') {
+    content = JSON.stringify({ exportedAt, timezone: 'Asia/Manila', timeframe, count: signals.length, fundingRates, signals }, null, 2);
+    mimeType = 'application/json;charset=utf-8';
+  } else {
+    const headers = [
+      'symbol','timeframe','currentPrice','priceChangePercent24h','latestRSI14',
+      'ema14','ema50','ema70','ema100','ema200','fundingRate',
+      'previousSessionHigh','previousSessionLow','currentSessionHigh','currentSessionLow',
+      'mainTrend','bullishBreakout','bearishBreakout','dailyBoxDirection','dailyBoxHigh','dailyBoxLow',
+      'dailyRsiBullishAligned','dailyRsiBearishAligned'
+    ];
+    const cell = (value: any) => {
+      const raw = value === null || value === undefined ? '' : String(value);
+      return `"${raw.replace(/"/g, '""')}"`;
+    };
+    const rows = signals.map((item: any) => [
+      item.symbol, timeframe, item.currentPrice, item.priceChangePercent, item.latestRSI,
+      item.ema14, item.ema50, item.ema70, item.ema100, item.ema200,
+      fundingRates[item.symbol], item.previousSessionHigh, item.previousSessionLow,
+      item.currentSessionHigh, item.currentSessionLow, item.mainTrend?.trend,
+      item.bullishBreakout, item.bearishBreakout, item.dailyBoxBase?.direction,
+      item.dailyBoxBase?.boxHigh, item.dailyBoxBase?.boxLow,
+      item.dailyRsiStructure?.bullishAligned, item.dailyRsiStructure?.bearishAligned
+    ].map(cell).join(','));
+    content = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    mimeType = 'text/csv;charset=utf-8';
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `binance-futures-${timeframe}-snapshot-${exportedAt.replace(/[:.]/g, '-')}.${extension}`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
 // Render only one page of results. The scanner still analyzes every eligible
 // symbol; pagination limits DOM work rather than reducing market coverage.
@@ -7787,6 +7927,78 @@ latestRSI,
           </button>
         ))}
       </div>
+    </div>
+
+    {/* Coin-to-coin comparison and data export. This uses current analyzed snapshots only. */}
+    <div className="border border-cyan-800 rounded-lg bg-gray-900 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-semibold text-cyan-300">🧬 Coin Similarity & Data Export</p>
+          <p className="text-[11px] text-gray-400">Compare normalized technical snapshots across analyzed coins · no additional Binance requests.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => downloadScannerData('csv')} disabled={!signals.length}
+            className="rounded border border-emerald-700 bg-emerald-900/50 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-40">Download CSV</button>
+          <button type="button" onClick={() => downloadScannerData('json')} disabled={!signals.length}
+            className="rounded border border-sky-700 bg-sky-900/50 px-3 py-1.5 text-xs text-sky-200 disabled:opacity-40">Download JSON</button>
+          <button type="button" onClick={() => setSimilarityPanelExpanded(value => !value)}
+            aria-expanded={similarityPanelExpanded} className="rounded border border-gray-600 bg-gray-800 px-3 py-1.5 text-xs text-gray-200">
+            {similarityPanelExpanded ? 'Hide comparison' : 'Compare coins'}
+          </button>
+        </div>
+      </div>
+      {similarityPanelExpanded && (
+        <div className="mt-3 space-y-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs text-gray-300">
+              <span>Reference coin</span>
+              <select value={coinSimilarityResults.referenceSymbol} onChange={(event) => setSimilarityReferenceSymbol(event.target.value)}
+                className="rounded border border-gray-600 bg-gray-800 px-2 py-2 text-white">
+                {signals.map((item: any) => <option key={item.symbol} value={item.symbol}>{item.symbol}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-gray-300">
+              <span>Minimum similarity</span>
+              <select value={similarityMinimumScore} onChange={(event) => setSimilarityMinimumScore(Number(event.target.value))}
+                className="rounded border border-gray-600 bg-gray-800 px-2 py-2 text-white">
+                <option value={60}>60% or higher</option>
+                <option value={70}>70% or higher</option>
+                <option value={80}>80% or higher</option>
+                <option value={90}>90% or higher</option>
+                <option value={95}>95% or higher</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300">
+            <span>Reference: <strong className="text-cyan-300">{coinSimilarityResults.referenceSymbol || 'Waiting for analyzed coins'}</strong></span>
+            <span>Similar coins: <strong className="text-emerald-300">{coinSimilarityResults.rows.filter((row: any) => row.score >= similarityMinimumScore).length}</strong></span>
+            <span>Analyzed universe: <strong>{signals.length}</strong></span>
+          </div>
+          <div className="max-h-80 overflow-auto rounded border border-gray-700">
+            <table className="w-full min-w-[480px] text-xs">
+              <thead className="sticky top-0 bg-gray-800 text-gray-300"><tr>
+                <th className="p-2 text-left">Coin</th><th className="p-2 text-right">Similarity</th><th className="p-2 text-right">Matched data</th><th className="p-2 text-left">Trend</th>
+              </tr></thead>
+              <tbody>
+                {coinSimilarityResults.rows.filter((row: any) => row.score >= similarityMinimumScore).slice(0, 30).map((row: any) => (
+                  <tr key={row.symbol} className="border-t border-gray-800 hover:bg-gray-800/70">
+                    <td className="p-2 font-semibold text-white">{row.symbol}</td>
+                    <td className="p-2 text-right font-bold text-emerald-300 tabular-nums">{row.score}%</td>
+                    <td className="p-2 text-right tabular-nums">{row.matchedFeatureCount}/9</td>
+                    <td className="p-2 text-gray-300">{String(row.mainTrend).toUpperCase()}</td>
+                  </tr>
+                ))}
+                {coinSimilarityResults.rows.filter((row: any) => row.score >= similarityMinimumScore).length === 0 && (
+                  <tr><td colSpan={4} className="p-4 text-center text-gray-500">No coins meet this threshold with enough shared data.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[11px] leading-relaxed text-gray-500">
+            Similarity compares RSI14, 24h percentage change, price distance from EMA14/50/70/100/200, position within the previous PH session range, and funding rate when available. At least four shared measurements are required. This is a technical-snapshot similarity score, not historical price correlation or a prediction. CSV exports a compact snapshot; JSON exports the full analyzed signal objects currently held by the scanner (not raw OHLCV candle history).
+          </p>
+        </div>
+      )}
     </div>
 
     {/* 🔎 Scanner Output Filters */}
