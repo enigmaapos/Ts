@@ -3778,7 +3778,7 @@ return {
   neutralFundingCount,
   divergenceFromLevelCount
 };
-}, [filteredSignals, fundingRates, activeFuturesSymbols]);
+}, [filteredSignals, fundingRates, activeFuturesSymbols, signals]);
 
 // Today PH breadth reuses the scanner's already-calculated values.
 // It intentionally counts analyzed signal rows only: no extra Binance requests.
@@ -4484,6 +4484,9 @@ const signalCounts = useMemo(() => {
 	
   useEffect(() => {
     let isMounted = true;
+    // Abort in-flight Binance requests when the timeframe changes or the page unmounts.
+    // This prevents stale scan work from continuing in the background.
+    const scannerAbortController = new AbortController();
 
     // The scanner is intentionally started in the background. The React UI
     // must never wait for exchangeInfo or the first analysis batch to render.
@@ -4564,7 +4567,7 @@ const signalCounts = useMemo(() => {
         }
 
         try {
-          const response = await fetch(url);
+          const response = await fetch(url, { signal: scannerAbortController.signal });
 
           const usedWeightHeader =
             response.headers.get('X-MBX-USED-WEIGHT-1M') ||
@@ -7187,9 +7190,10 @@ latestRSI,
   });
 
   return () => {
-    // Stop the self-scheduling loop. Any in-flight request is allowed to
-    // finish, but no new Binance request will be started after unmount.
+    // Stop the self-scheduling loop and abort in-flight scanner requests.
+    // No stale Binance candle/metadata request continues after cleanup.
     isMounted = false;
+    scannerAbortController.abort();
   };
 }, [timeframe]); // ✅ triggers on timeframe change
 
